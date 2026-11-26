@@ -2183,7 +2183,9 @@ A command-line tool in the style of zeusfw's `maker.php` (`area:action` commands
 | `patients:purge <id\|guid ...>` | Hard delete: the patient, appointments, attachment rows, files and thumbnails on disk (and the folders left empty), edit history; clears the "converted to" links on pending appointments. |
 | `appointments:delete` / `appointments:purge <id\|guid ...>` | The same, for single appointments (the patient stays). |
 | `cleanup:deleted --older-than=<days> \| --all` | Purge everything already soft-deleted (patients with their appointments, and appointments deleted on their own). |
-| `cleanup:orphans` | Remove attachment and history rows whose appointment no longer exists. Appointments without a patient and files on disk that no row points at are only reported. |
+| `cleanup:orphans` | Remove attachment and history rows whose appointment no longer exists, and clinical-tag rows whose note is gone. Appointments without a patient and files on disk that no row points at are only reported. |
+| `note-fields:rebuild [--patient=<id>]` | Re-read the clinical tags of every note (or one patient's) into `note_fields`. Run it after changing `config/note_tags.yaml`. See "Clinical tags in the notes" below. |
+| `note-lists:seed` | Fill the clinical-tag suggestion lists (`note_list_entries`) from `config/note_tags.yaml`. Only a tag with no entries yet is filled. |
 | `cache:clean` | Delete `web/cache/*.php` (compiled templates; rebuilt on the next request). Needs no database. |
 
 Details worth knowing: each database change runs in one transaction (the schema has no foreign keys, so the cascades are written out by hand), and files are removed only after it commits. A file path is deleted only if it resolves inside the attachment folder, so a damaged row cannot point a purge at another file. Timestamps use the app's configured time zone (`tz` in `settings.info.yaml`). The logic is in `bin/lib/zpms_cli.php`, shared with the tests.
@@ -2456,3 +2458,128 @@ An ordinary session ends after **60 minutes without a real request** (polling su
 
 After pulling: `php bin/import_dictionary.php`, **empty `web/cache/`** (the page template changed), make sure the web user can create `var/` in the checkout (or create `var/sessions` mode 0700 owned by it). Everybody is signed out once (new cookie name and folder).
 
+
+## Personal notes on the home page
+
+Every account has a **«Οι σημειώσεις μου»** box on the home page (`/`, below the dashboard cards; it started out on `/profile` and moved there). It is a rich-text editor (Quill 2.0.3) with headings, bold/italic/underline/strike, text and highlight colour, numbered and bulleted lists with indentation, alignment, quotes and links. The notes are **private**: the home page and the save handler only ever use the signed-in account's own row, never an id from the request, and no other page shows them.
+
+**Saving works like the patient fields.** `web/js/loader.js` saves 1 second after the last change, and every keystroke restarts that second. The spinner next to the heading turns orange while waiting, spins during the save, then shows green (or red if the save was refused). `web/modules/userprofile/js/profile-notes.js` copies the editor's HTML into the form's hidden `notes` field and hands the form to `loader.js`; leaving the page while a save is still waiting sends it straight away (`sendBeacon`), so the last words are not lost.
+
+**Pieces:**
+- `web/modules/quill/`: the editor, copied from the npm package (`dist/quill.js`, `dist/quill.snow.css`, licence files; only the trailing source-map comment removed), registered as `quill-library`, same shape as the flatpickr module. Listed under `modules:` in `config/settings.info.yaml`.
+- `web/classes/yaml/user_notes.yaml`: table `user_notes` (`user_id` unique, `notes` MEDIUMTEXT holding HTML, `updated_at`). Its own table, because `users` belongs to the zeusfw core schema.
+- `web/templates/content/homepage.zetem`: the box; `homepage()` in `web/index.php` passes the user's notes (`notes_html`).
+- `web/modules/userprofile/userprofile.php`: the save endpoint stays here, `POST /profile` with `action=save_notes` (CSRF-checked; JSON reply for the autosave, a redirect to the home page with a message otherwise; 413 above 200 KB). `zpms_profile_notes_load()` / `zpms_profile_notes_save()`.
+- `web/modules/userprofile/notes_sanitizer.php`: `zpms_sanitize_notes_html()`, which cleans the HTML **on the server before it is stored**, because it is printed back into the page as-is. Only the formatting tags the toolbar produces survive. `script`/`style`/`iframe`/`svg`/`img`/form controls are removed with their content. Other block tags become paragraphs or headings, and every attribute is dropped except:
+  - `li[data-list]` (bullet or numbered);
+  - `ql-align-*` / `ql-indent-*` classes;
+  - `color` / `background-color` styles with hex or rgb() values;
+  - `http(s)`/`mailto`/`tel` links, which always open in a new tab with `rel="noopener noreferrer"`.
+- Audit event `profile_notes_updated`. It is written only when the text actually changed, and the row never carries the text.
+
+**`loader.js` changes that also apply to the patient fields:**
+- A save the server refuses (non-200) now shows the red error state; before, the spinner kept spinning.
+- The URL is read with `form.getAttribute('action')`, because a form with an input named `action` (this one) shadows the `form.action` property.
+
+**After pulling:**
+1. Run `bin/update.sh` to create the `user_notes` table (the "web tables" step).
+2. Run `php bin/import_dictionary.php` to add the new labels.
+3. Empty `web/cache/`.
+
+Tests: `tests/functional/profile_notes.php` covers:
+- the editor on the home page (and no longer on `/profile`), save and reload;
+- `script`, `onerror`, `javascript:` links, `svg`, `iframe` and CSS `url()` stripped;
+- another account neither sees nor overwrites the notes (a forged `user_id` is ignored), and a signed-out post is refused;
+- a missing or wrong CSRF token, and oversized notes, refused with nothing changed;
+- exactly one audit row per change, without the text.
+
+## Clinical tags in the notes -- phase 1: rules and storage
+
+The full design is in `docs/CLINICAL_TAGS_PLAN.md`. While writing an appointment note or the patient note, the doctor can mark facts with a short Greek tag and keep writing: «Η μαγνητική δείχνει @δγ κήλη μεσοσπονδυλίου δίσκου, στο @επ Ο4-Ο5 με πίεση της ρίζας.» The note is saved exactly as typed. ZPMS also copies every tagged value into its own table, `note_fields`, so later phases can show diagnoses, levels, allergies, the plan and medication on the patient record and filter the patients list by them.
+
+Phase 1 adds the rules and the storage only. **Nothing changes on screen yet:** the note boxes look and behave as before.
+
+**What is there:**
+- `config/note_tags.yaml`: the nine tags (`@δγ` diagnosis, `@επ` levels, `@αλ` allergy, `@εξ` examination, `@χειρ` procedure, `@θερ` therapy, `@φθ` physiotherapy, `@αγ` medication, `@συν` prescription), their other names, colours, and the starter lists. This file is the only place tags are defined. Names may be added but never removed, because old notes keep the old names.
+- The parser, twice: `web/note_tags.php` (server) and `web/js/note-tags.js` (browser, used from phase 2). Both run the same test cases, `tests/note_tags/cases.json`, and must give identical results.
+- Two tables: `note_fields` (one row per tagged value: tag key, value as typed, normalised value, validity, position, and for prescriptions drug / strength / doses / days / note / total tablets) and `note_list_entries` (the suggestion lists).
+- Saving a note rewrites that note's rows: a new or edited patient, a new appointment, an edited appointment note (only when the note itself changed), and a pending appointment turned into a patient record. Deleting an appointment or a patient (web, Google Calendar cancellation, `zpmscli`) hides the rows (`deleted` set). Purging removes them.
+- If writing the rows fails, the note is still saved. The failure goes to the PHP error log (without the note text), and `note-fields:rebuild` repairs it.
+- Tagged values are patient data. They never go into the audit log.
+
+**After pulling:**
+1. Run `bin/update.sh` and create the missing web tables (`note_fields`, `note_list_entries`).
+2. `php bin/zpmscli.php note-lists:seed --yes`: fills the lists (Greek starter entries and the six drugs).
+3. `php bin/zpmscli.php note-fields:rebuild --yes`: reads the tags already in existing notes.
+4. `php bin/import_dictionary.php`: two new audit-log labels.
+
+Tests: `tests/static/note_tags.php` (the tag file, and every shared case through both parsers, comparing their results field by field) and `tests/functional/note_fields.php` (saves through the real forms, autosave, the pending-appointment conversion, soft delete, purge, orphans, rebuild, seeding, and the two commands).
+
+## Clinical tags in the notes -- phase 2: writing and reading looks
+
+Second phase of `docs/CLINICAL_TAGS_PLAN.md` (details in its section 17). The patient note and every appointment note now show their tags:
+
+- **Reading look** (a note box without the caret, and always for an account that cannot edit): the tag words are hidden and each tagged value is in its pale ink colour, so the note reads like plain prose.
+- **Writing look** (click or tap into the box; the caret lands on the clicked word): the tag words come back in faint grey, the values of the sentence you are writing get a pale wash, the others a thin pale underline. It is still the same plain textarea underneath (autosave, copy/paste and phone keyboards unchanged); a coloured copy behind it draws the colours, so letters never move.
+- **Typing `@`** opens the tag menu: keep typing to filter (Greek or English names), ↑/↓ and Enter or Tab to insert, Esc to close, or tap an entry.
+- The first-line preview in the patient header and the collapsed appointment rows show the note without tag words.
+
+Also fixed: an appointment note (and the patient name on the new-appointment page) was printed into the page without escaping, so a note containing `</textarea><script>…` would have run as script.
+
+**After pulling:** empty `web/cache/` (changed templates). No database change.
+
+Tests: the shared parser cases now also check how a note is cut into text, tag words and values (both parsers); `tests/functional/note_fields.php` checks the page markup, the escaping, and the previews. The look itself was checked in Chromium at desktop and phone widths (alignment of the coloured copy while the box grows, click-to-caret, the menu, keyboard paths); not yet in Firefox or Safari.
+
+## Clinical tags in the notes -- phase 3: suggestions and editing
+
+Third phase of `docs/CLINICAL_TAGS_PLAN.md` (details in its section 18). While writing inside a tagged value:
+
+- **Ghost completion**: the best match appears in faint grey after the caret. **Tab** takes the next word, **→** (at the end of the note) takes the rest, typing anything else ignores it. Greek spellings find drugs («λυρ» → Lyrica).
+- **↓** opens the field's list: the current value first, then the fixed list, then your previous entries with how often they were used. **Enter** replaces the whole value.
+- **Exams (`@εξ`)**: ↓ opens a checklist. **Space** ticks, **Enter** writes all ticked, each with its own `@εξ`.
+- **Levels (`@επ`)**: ↓ opens a grid of disc levels. Arrows move, **Space** ticks, **Enter** writes them (e.g. «Ο4-Ο5 και Ο5-Ι1»).
+- **Prescriptions (`@συν`)**: picking a drug writes «Lyrica 25mg 1x2 για 30 ημέρες» with blanks. **Tab** / **Shift+Tab** move between strength, doses, days and note, each with its own short list. The field bar shows the total tablets.
+- **Next words** after an exam, physiotherapy or therapy entry (e.g. ΟΜΣΣ, ΑΜΣΣ): **Alt+1…9** or a click.
+- **Field bar** above the box while the caret is in a value: list, change field (or click the grey tag word), remove tag (or one Backspace right after the tag word).
+- **Phone**: the suggestion's words appear as buttons above the keyboard («✓ όλο» takes all of it); blanks get «επόμενο ›».
+
+Tab, the arrows and Enter are taken over only while one of these is showing; otherwise they behave as always.
+
+The lists come from `GET /notes/suggestions`: refused to accounts that write no notes, and the previous entries only come from notes the account may read (never from deleted records).
+
+**After pulling:** `php bin/import_dictionary.php` (new labels), empty `web/cache/`.
+
+Tests: `tests/note_tags/editing_cases.js` (the field under the caret, prescription blank positions, in the static suite) and the suggestion endpoint in `tests/functional/note_fields.php` (order, counts, deleted and invalid rows left out, refused to a secretary and to signed-out visitors). The aids themselves were checked in Chromium (desktop, and iPhone emulation for the word bar).
+
+## Clinical tags in the notes -- phase 4: the patient record
+
+Fourth phase of `docs/CLINICAL_TAGS_PLAN.md` (details in its section 19). The patient page now shows what the notes say, at a glance:
+
+- **Allergy line** on the patient header (pale orange): every `@αλ` value, each linked to the note it comes from.
+- **«Κλινική εικόνα»** under the header: one small box per tag (diagnoses, levels, allergies, examinations, procedures, therapy, physiotherapy, medication, prescriptions). Values from the patient note come first, then appointment notes newest first, each with its date (or «σημείωση ασθενή») and a link that opens the note. A value repeated across visits is listed once with «×N». Prescriptions show the total tablets.
+- Values from appointment notes appear only for accounts that may see the appointment cards. Deleted appointments and impossible levels are left out.
+
+The blocks are built when the page loads, so a value just typed appears after a reload. «Κλινική εικόνα» starts collapsed: click its heading to show or hide the boxes.
+
+**After pulling:** `php bin/import_dictionary.php` (three new labels), empty `web/cache/`.
+
+Tests: `tests/functional/note_fields.php` (the header line and its link, the boxes, totals, links to the cards, an invalid level and a deleted appointment left out, repeats counted, newest first, and a viewer without appointment access seeing the patient note only).
+
+## Clinical tags in the notes -- phase 5: lists and search
+
+Last phase of `docs/CLINICAL_TAGS_PLAN.md` (details in its section 20).
+
+- **Settings → «Λίστες σημειώσεων»** (`/settings/note-lists`): the suggestion lists, one tag at a time. Add entries, edit them, change their order, set other spellings (e.g. Greek spellings of a drug), next words, and for prescriptions the strengths. Entries are switched off rather than deleted. Below, the values typed in notes at least twice that are not yet in the list can be added with one click (shown only to accounts that may read notes).
+- **Patients list → «Κλινικά φίλτρα»**: find patients by diagnosis, level or procedure found in their notes. Accents and case are ignored; levels can be typed in Greek or English («Ο4-Ο5», «l4-5»). Filters combine with each other and with the name search.
+
+**After pulling:** `php bin/import_dictionary.php` (new labels), empty `web/cache/`. No database change.
+
+Tests: `tests/functional/note_fields.php` (filters: folding, Greek/English levels, a level inside a procedure, combined filters, a literal `%`, deleted patients left out, appointment notes only for those who may read them; lists: add with tidying, duplicates, reorder, deactivate (and gone from the suggestions), another tag's entry untouched, promote, CSRF, audit without text, refused to a secretary).
+
+## Clinical tags: combination strengths in prescriptions
+
+A prescription strength can combine substances: «@συν co-valsart 160+12,5 1x1» (or «160/12.5 mg», with or without spaces) is read as drug «co-valsart», strength `160+12.5mg`. Every strength is now stored the same way: decimal point, parts joined with `+`, no spaces, lowercase unit, so `0,5 mg` is stored as `0.5mg`. An unknown drug's name stops at the first word that is a number («Tramal 50 1x2» is Tramal, 50mg). In Settings → «Λίστες σημειώσεων» a comma between digits no longer splits a strength («160+12,5mg, 80+12,5mg» is two strengths).
+
+**After pulling:** `php bin/zpmscli.php note-fields:rebuild --yes`, so prescriptions already saved get the normalised strengths.
+
+Tests: new shared parser cases (both parsers), the blank span of a combination strength, and the lists page plus a real note save in `tests/functional/note_fields.php`.

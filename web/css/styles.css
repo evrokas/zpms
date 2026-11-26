@@ -1358,8 +1358,10 @@ form .input-div {
 /* user profile page */
 
 .user-profile {
-    max-width: 640px;
-    margin: 0 auto var(--spacing-lg);
+    /* Full width of the content area, like every other page (it used to be
+       capped at 640px, narrower than the header above it). */
+    max-width: none;
+    margin: 0 0 var(--spacing-lg);
     padding: var(--spacing-md);
     background-color: white;
     border-radius: var(--border-radius-md);
@@ -2095,6 +2097,45 @@ a.btn-secondary:hover {
    ones in the table above stay the thing the eye lands on. */
 .previous-appointments-list table td[data-column="datetime"] {
     color: var(--dark-gray);
+}
+
+/* "Προηγούμενα Ραντεβού" pages: page 1 is the last 7 days, older after. */
+.previous-appointments-list tr.previous-none td {
+    color: var(--dark-gray);
+    font-style: italic;
+}
+
+.previous-pager {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem 1rem;
+    padding: 0.7rem 1rem;
+    border-top: 1px solid var(--border-color);
+    font-size: 0.85rem;
+    color: var(--dark-gray);
+}
+
+.previous-pager nav {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.previous-pager a {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.9rem;
+    height: 1.9rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-md);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.previous-pager a:hover {
+    background: var(--light-gray);
 }
 
 /* Calendar sync status as a small tinted dot (green = synced, gray =

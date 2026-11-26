@@ -29,6 +29,8 @@ require_once(__DIR__ . '/api_patients.php');
 require_once(__DIR__ . '/appointment_files.php');
 require_once(__DIR__ . '/appointment_history.php');
 require_once(__DIR__ . '/audit.php');
+require_once(__DIR__ . '/note_tags.php');
+require_once(__DIR__ . '/note_lists.php');
 require_once(__DIR__ . '/apyweb_client.php');
 require_once(__DIR__ . '/google_calendar_client.php');
 require_once(__DIR__ . '/rbac.php');
@@ -153,6 +155,9 @@ require_once(__DIR__ . '/zpms_mailer.php');
             // itself requires, so this card never links anywhere a
             // viewer would immediately get refused from.
             'can_manage_appointments' => rbacClass::isPermitted(ZPMS_PERM_PENDING_APPOINTMENTS_MANAGE),
+            // The signed-in user's own notes box (saved through the
+            // userprofile module, see web/modules/userprofile/userprofile.php).
+            'notes_html' => $account ? zpms_profile_notes_load((int)$account->getid()) : '',
         ]);
     }
 
@@ -178,6 +183,10 @@ require_once(__DIR__ . '/zpms_mailer.php');
         foreach (['q', 'area'] as $k) {
             if (($state[$k] ?? '') !== '') $query[$k] = $state[$k];
         }
+        // Clinical-tag filters: tag_<key>=value (web/note_tags.php).
+        foreach (($state['tags'] ?? []) as $k => $v) {
+            if ($v !== '') $query['tag_' . $k] = $v;
+        }
         if (($state['sort'] ?? 'last') !== 'last' || ($state['dir'] ?? 'desc') !== 'desc') {
             $query['sort'] = $state['sort'];
             $query['dir'] = $state['dir'];
@@ -185,6 +194,50 @@ require_once(__DIR__ . '/zpms_mailer.php');
         if ((string)($state['per_page'] ?? 25) !== '25') $query['per_page'] = $state['per_page'];
         if ((int)($state['page'] ?? 1) > 1) $query['page'] = (int)$state['page'];
         return rel_url('/patients') . ($query ? '?' . http_build_query($query) : '');
+    }
+
+    /**
+     * One patient as the list and the search dropdown show it, from a row of
+     * patientsClassEx::getPatientList(): initials and avatar tone, age, AMKA,
+     * contact, the latest appointment (date, place in the current language,
+     * operation or not, upcoming or not) and the record's address.
+     */
+    function zpms_patient_list_row(array $r, array $placeLabels, string $today): array {
+        $palette = 6;
+        $name = trim((string)$r['pname']);
+        $words = preg_split('/\s+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $initials = '';
+        foreach (array_slice($words, 0, 2) as $w) $initials .= mb_strtoupper(mb_substr($w, 0, 1));
+
+        $age = null;
+        $dob = $r['pdob'] ? date_create((string)$r['pdob']) : false;
+        if ($dob && $dob <= new DateTime('now')) $age = $dob->diff(new DateTime('now'))->y;
+
+        $last = null;
+        if ($r['last_adate']) {
+            $day = substr((string)$r['last_adate'], 0, 10);
+            $last = [
+                'date' => formatDate($r['last_adate']),
+                'is_operation' => ($r['last_atype'] === 'operation'),
+                'place' => $placeLabels[(string)$r['last_aplace']] ?? (string)$r['last_aplace'],
+                'upcoming' => ($day > $today),
+            ];
+        }
+
+        return [
+            'id' => (int)$r['id'],
+            'name' => $name,
+            'initials' => $initials,
+            'tone' => (mb_ord(mb_substr($name, 0, 1) ?: 'A') + count($words)) % $palette,
+            'age' => $age,
+            'gender' => zpms_normalize_gender($r['pgender']),
+            'amka' => (string)$r['pamka'],
+            'tel' => (string)$r['ptel'],
+            'email' => (string)$r['pemail'],
+            'last' => $last,
+            'operated' => !empty($r['has_operation']),
+            'url' => rel_url('/patient/' . $r['id'] . '/edit'),
+        ];
     }
 
     /**
@@ -214,11 +267,24 @@ require_once(__DIR__ . '/zpms_mailer.php');
             'per_page' => in_array($str('per_page', 4), zpms_list_per_page_choices(), true) ? $str('per_page', 4) : '25',
             'page' => max(1, (int)$str('page', 6)),
         ];
+        // Clinical-tag filters (diagnosis, level, procedure: `search: true` in
+        // config/note_tags.yaml) -- tag_<key>=value.
+        $state['tags'] = [];
+        foreach (zpms_note_search_tags() as $k => $tdef) {
+            $state['tags'][$k] = $str('tag_' . $k, 100);
+        }
         // Names read A-Z first, appointments newest first -- as the list always did.
         $dirIn = strtolower($str('dir', 4));
         $state['dir'] = in_array($dirIn, ['asc', 'desc'], true) ? $dirIn : (($state['sort'] === 'name') ? 'asc' : 'desc');
 
+        $tagBind = [];
+        $tagWhere = array_filter($state['tags'], 'strlen') && zpms_note_table_exists(dbConnection::getConnection(), 'note_fields')
+            ? zpms_note_patient_filter_where($state['tags'], true,
+                rbacClass::isPermitted(ZPMS_PERM_APPOINTMENT_VIEW) || rbacClass::isPermitted(ZPMS_PERM_APPOINTMENT_EDIT), 'p.id', $tagBind)
+            : [];
         $result = patientsClassEx::getPatientList([
+            'where' => $tagWhere,
+            'bind' => $tagBind,
             'q' => $state['q'],
             'area' => $state['area'],
             'sort' => $state['sort'],
@@ -229,47 +295,13 @@ require_once(__DIR__ . '/zpms_mailer.php');
         $state['page'] = $result['page'];
 
         $today = date('Y-m-d');
-        $palette = 6;
         // A place is stored under the name it had in the language active when
         // the appointment was saved; show it in the current language.
         $lang = $kernel->getCurrentLanguage();
         $placeLabels = patientsClassEx::placeLabels($lang);
         $rows = [];
         foreach ($result['rows'] as $r) {
-            $name = trim((string)$r['pname']);
-            $words = preg_split('/\s+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-            $initials = '';
-            foreach (array_slice($words, 0, 2) as $w) $initials .= mb_strtoupper(mb_substr($w, 0, 1));
-
-            $age = null;
-            $dob = $r['pdob'] ? date_create((string)$r['pdob']) : false;
-            if ($dob && $dob <= new DateTime('now')) $age = $dob->diff(new DateTime('now'))->y;
-
-            $last = null;
-            if ($r['last_adate']) {
-                $day = substr((string)$r['last_adate'], 0, 10);
-                $last = [
-                    'date' => formatDate($r['last_adate']),
-                    'is_operation' => ($r['last_atype'] === 'operation'),
-                    'place' => $placeLabels[(string)$r['last_aplace']] ?? (string)$r['last_aplace'],
-                    'upcoming' => ($day > $today),
-                ];
-            }
-
-            $rows[] = [
-                'id' => $r['id'],
-                'name' => $name,
-                'initials' => $initials,
-                'tone' => (mb_ord(mb_substr($name, 0, 1) ?: 'A') + count($words)) % $palette,
-                'age' => $age,
-                'gender' => zpms_normalize_gender($r['pgender']),
-                'amka' => (string)$r['pamka'],
-                'tel' => (string)$r['ptel'],
-                'email' => (string)$r['pemail'],
-                'last' => $last,
-                'operated' => !empty($r['has_operation']),
-                'url' => rel_url('/patient/' . $r['id'] . '/edit'),
-            ];
+            $rows[] = zpms_patient_list_row($r, $placeLabels, $today);
         }
 
         // Pager: first, last, and a window around the current page.
@@ -314,7 +346,8 @@ require_once(__DIR__ . '/zpms_mailer.php');
             'areas' => patientsClassEx::appointmentPlaces($lang),
             'summary' => patientsClassEx::listSummary($today),
             'per_page_choices' => zpms_list_per_page_choices(),
-            'searching' => ($state['q'] !== '' || $state['area'] !== ''),
+            'searching' => ($state['q'] !== '' || $state['area'] !== '' || array_filter($state['tags'], 'strlen')),
+            'clinical_filters' => zpms_note_filter_fields($state['tags']),
             'can_create_patient' => rbacClass::isPermitted(ZPMS_PERM_PATIENTS_NEW_PATIENT),
             'can_edit_appointment' => rbacClass::isPermitted(ZPMS_PERM_APPOINTMENT_EDIT),
         ]);
@@ -350,41 +383,51 @@ require_once(__DIR__ . '/zpms_mailer.php');
     function patients_list_search_ajax($params) {
         if(($errmsg = rbacClass::require(ZPMS_PERM_PATIENTS_VIEW_LIST)))return $errmsg;
 
-        $arg = $_POST['sterm'];
-        // error_log("\nAjax request: ". print_r($arg, 1) . "\n");;
-        // error_log("\nurldecode: " . urldecode($arg));
-        $pat = patientsClassEx::search($arg);   //, ['pname', 'pamka', 'ptel']);
+        // The search-as-you-type dropdown on /patients (web/js/patient-search.js).
+        // Same matching, deleted-patient exclusion and area filter as the list
+        // itself (patientsClassEx::getPatientList()), so "view all results"
+        // shows exactly the patients counted here. POST keeps the typed text
+        // out of the access log; nothing about the search is logged.
+        global $kernel;
+        $limit = 6;
+        $term = mb_substr(trim((string)($_POST['sterm'] ?? '')), 0, 100);
+        $area = mb_substr(trim((string)($_POST['area'] ?? '')), 0, 64);
 
-        error_log("\nSearch response: " . print_r($pat, 1));
-
-        $list = array();
-        foreach($pat as $p) {
-            // error_log('dob ->' . $p->getpdob());
-            $list[] = [
-                    'id' => $p->getid(),
-                    'name' => $p->getpname(),
-                    'amka' => $p->getpamka(),
-                    // 'age' => DateTime::createFromFormat('Y-m-d h:m:s', $p->getpdob())->diff(new DateTime('now'))->y,
-                    'tel' => $p->getptel(),
-                    'link' => rel_url('/patient/' . $p->getid() . '/edit')
-                    // date('Y', date_diff(date(), time($p->getpdob)))
+        $list = [];
+        $total = 0;
+        if ($term !== '') {
+            $result = patientsClassEx::getPatientList([
+                'q' => $term, 'area' => $area,
+                'sort' => 'last', 'dir' => 'desc', 'page' => 1, 'per_page' => $limit,
+            ]);
+            $total = $result['total'];
+            $placeLabels = patientsClassEx::placeLabels($kernel->getCurrentLanguage());
+            $today = date('Y-m-d');
+            foreach ($result['rows'] as $r) {
+                $row = zpms_patient_list_row($r, $placeLabels, $today);
+                $list[] = [
+                    'id' => $row['id'],
+                    'name' => $row['name'],
+                    'initials' => $row['initials'],
+                    'tone' => $row['tone'],
+                    'age' => $row['age'],
+                    'amka' => $row['amka'],
+                    'tel' => $row['tel'],
+                    'operated' => $row['operated'],
+                    'last' => $row['last'],
+                    'link' => $row['url'],
                 ];
+            }
         }
 
-        $base = explode('index.php', $_SERVER['PHP_SELF'])[0];
-        $response = [
-            'base' => $base,
-            'referer' => explode($base, $_SERVER['HTTP_REFERER'])[0],
-            'list' => $list
-        ];
-        // error_log("\nSearch response: " . print_r($list, 1));
-
-        // $json = json_encode($list);
-        $json = json_encode($response);
-        // echopre("ajax search: " . $json);
-        echo $json;
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo json_encode([
+            'list' => $list,
+            'total' => $total,
+            'all_url' => zpms_patients_url(['q' => $term, 'area' => $area]),
+        ], JSON_UNESCAPED_UNICODE);
         exit();
-
     }
     /**
      * The patient form's gender radio ('patient-gender'): "M", "F" or "" for
@@ -514,7 +557,46 @@ require_once(__DIR__ . '/zpms_mailer.php');
             'schedPatStranded' => t('The pattern was not saved: these future bookings would end up outside it. Move them first:'),
             'schedFromTo' => t('From \\ To'),
             'schedTravelInvalid' => t('Check the travel times: each must be a whole number from 0 to 600.'),
+            // Clinical tags in the note boxes (web/js/note-box.js)
+            'ztList' => t('List'),
+            'ztChangeField' => t('Change field'),
+            'ztRemoveTag' => t('Remove tag'),
+            'ztTakeAll' => t('All of it'),
+            'ztNextBlank' => t('Next blank'),
+            'ztWrite' => t('Write'),
+            'ztFromList' => t('list'),
+            'ztCurrent' => t('current'),
+            'ztTimes' => t('@n times'),
+            'ztTotal' => t('Total: @n tablets'),
+            'ztCheckLevel' => t('Check the level'),
             'confirmLoad' => t('A patient with this name already exists. Do you want to load the existing patient record? The details you entered will not be saved.'),
+            // Search dropdown on /patients (web/js/patient-search.js).
+            'psResults' => t('Search results'),
+            'psOne' => t('1 result'),
+            'psMany' => t('@count results'),
+            'psAll' => t('View all results…'),
+            'psSearching' => t('Searching…'),
+            'psNone' => t('No patient matches your search.'),
+            'psFailed' => t('The search failed. Try again.'),
+            'psNoAppointments' => t('No appointments yet'),
+            'psAppointment' => t('Appointment'),
+            'psOperation' => t('Operation'),
+            'psUpcoming' => t('Upcoming'),
+            // Pending booking -> patient record (web/js/pending-convert.js).
+            'pcLast' => t('Last appointment'),
+            'pcNoAppointments' => t('No appointments yet'),
+            'pcUseThis' => t('This is the patient'),
+            'pcLinked' => t('The appointment will be added to the existing record:'),
+            'pcSubmitExisting' => t('Add appointment to this record'),
+            'pcSubmitNew' => t('Create record & appointment'),
+            'pcBookingName' => t('Name on the booking'),
+            'pcAddTitle' => t('Add to the existing record?'),
+            'pcAddText' => t('The appointment will be added to the record of this patient. Is this the same person?'),
+            'pcAddYes' => t('Yes, it is the same patient'),
+            'pcBack' => t('Back'),
+            'pcWhichTitle' => t('Is the patient already on file?'),
+            'pcWhichText' => t('These patients on file may be the same person as the booking. Choose the record, or create a new one.'),
+            'pcNew' => t('No, create a new patient record'),
         ];
     }
 
@@ -530,6 +612,39 @@ require_once(__DIR__ . '/zpms_mailer.php');
      */
     function zpms_bold($text): string {
         return '<b>' . htmlspecialchars((string)$text, ENT_QUOTES, 'UTF-8') . '</b>';
+    }
+
+    /**
+     * The patient with this id, or null when it does not exist or is
+     * soft-deleted. Every handler that opens, edits or adds to a patient
+     * by its URL id goes through this, so a deleted record behaves like a
+     * missing one (it can only come back through a database restore).
+     */
+    function zpms_live_patient($id): ?patientsClass {
+        if ($id === null || $id === '' || !ctype_digit((string)$id)) return null;
+        $pat = patientsClass::sgetById((int)$id);
+        return ($pat && $pat->getdeleted() === null) ? $pat : null;
+    }
+
+    /** Same for an appointment: null when missing, deleted, or its patient is deleted. */
+    function zpms_live_appointment($id): ?appointmentsClass {
+        if ($id === null || $id === '' || !ctype_digit((string)$id)) return null;
+        $ap = appointmentsClass::sgetById((int)$id);
+        if (!$ap || $ap->getdeleted() !== null) return null;
+        $pat = patientsClassEx::sgetByGuid($ap->getpguid());
+        return ($pat && $pat->getdeleted() === null) ? $ap : null;
+    }
+
+    /** Flash "record not found" and go back to the patients list (or answer FAILED to an autosave). */
+    function zpms_patient_not_found(): void {
+        global $kernel;
+        if (isset($_POST['use_ajax'])) {
+            echo "FAILED";
+            exit();
+        }
+        $kernel->addStatus('error', t('The patient record was not found!'));
+        header('location: '.rel_url('/patients'));
+        exit();
     }
 
     /**
@@ -586,6 +701,24 @@ require_once(__DIR__ . '/zpms_mailer.php');
         ];
     }
 
+    /**
+     * zpms_note_clinical_picture() for the record page, with each visit's
+     * place shown in the current language (a place is stored under the name
+     * it had when the appointment was saved).
+     */
+    function zpms_clinical_picture_for_page(patientsClass $pat, bool $withAppointments, array $anchors): array {
+        global $kernel;
+        $clinical = zpms_note_clinical_picture(dbConnection::getConnection(), (int)$pat->getid(), $withAppointments, $anchors);
+        if (!empty($clinical['groups'])) {
+            $labels = patientsClassEx::placeLabels($kernel->getCurrentLanguage());
+            foreach ($clinical['groups'] as &$g) {
+                if ($g['place'] !== '') $g['place'] = $labels[$g['place']] ?? $g['place'];
+            }
+            unset($g);
+        }
+        return $clinical;
+    }
+
     function patient_edit($params) {
         global $kernel;
 
@@ -619,10 +752,11 @@ require_once(__DIR__ . '/zpms_mailer.php');
         // $pc = new patientsClass();
         // $pat = $pc->getById($params['id']);
         // error_log("\n$params: " .print_r($params, 1)."\n");
-        $pat = patientsClass::sgetById( $params['id'] );
-        if ($pat) {
-            zpms_audit('patient_viewed', ['patient' => $pat]);
+        $pat = zpms_live_patient($params['id']);
+        if (!$pat) {
+            zpms_patient_not_found();
         }
+        zpms_audit('patient_viewed', ['patient' => $pat]);
 
         // Read-only financial-info block (APYweb integration) -- silent
         // no-op (null) when unconfigured/unreachable/no match, see
@@ -671,10 +805,13 @@ require_once(__DIR__ . '/zpms_mailer.php');
         // first -- feeds the record page's "Έγγραφα" sidebar so a file can be
         // found without opening each appointment row (see edit_patient.zetem).
         $allFiles = array();
+        $noteAnchors = array();
         foreach($app_list as $ap) {
 
             if($ap->getdeleted() == null) {
                 if ($canEditAppointment || $canViewAppointment) {
+                    // Where this card sits on the page, for the clinical summary's links.
+                    $noteAnchors[(int)$ap->getid()] = '#app-' . (count($apprender)+1);
                     $apFiles = appointmentFilesClassEx::getFilesForAppointment($ap->getid());
                     $apLabel = (($ap->getatype() == 'operation') ? t('Operation') : t('Appointment')) . ' ' . formatDate($ap->getadate());
                     foreach($apFiles as $f) {
@@ -696,7 +833,7 @@ require_once(__DIR__ . '/zpms_mailer.php');
                             'date' => $ap->getadate(),
                             'is_operation' => ($ap->getatype() == 'operation'),
                             'place' => $ap->getaplace() . ($apRemote !== '' ? ' · ' . $apRemote : ''),
-                            'note' => mb_strimwidth(zpms_first_line((string)$ap->getanote()), 0, 220, '…'),
+                            'note' => mb_strimwidth(zpms_first_line(zpms_note_strip((string)$ap->getanote())), 0, 220, '…'),
                             'file_count' => count($apFiles),
                         ],
                         'markup' => Renderer::render('view_appointment.zetem', [
@@ -733,6 +870,8 @@ require_once(__DIR__ . '/zpms_mailer.php');
             'all_files' => $allFiles,
             'appointment_summary' => $appointmentSummary,
             'patient_history' => zpms_patient_appointment_history_for_display($appointmentIdsForHistory),
+            // Clinical tags in the notes: allergy line and «Κλινική εικόνα» (web/note_tags.php).
+            'clinical' => zpms_clinical_picture_for_page($pat, $canEditAppointment || $canViewAppointment, $noteAnchors),
             'financials' => $financials,
             'has_financials' => $hasFinancials,
             'can_edit_patient' => $canEditPatient,
@@ -770,8 +909,10 @@ require_once(__DIR__ . '/zpms_mailer.php');
 
         // error_log("Get patient: " . print_r($params, 1 ));
         // echo "this is the post version<br/>";
-        $pat = patientsClass::sgetById($params['id']);
-        // error_log("Patient: " . print_r($pat, 1)."\n");
+        $pat = zpms_live_patient($params['id']);
+        if (!$pat) {
+            zpms_patient_not_found();
+        }
 
         // Which fields this save actually changes (names only) -- for the
         // audit log. Autosave posts the whole form on every keystroke
@@ -807,6 +948,10 @@ require_once(__DIR__ . '/zpms_mailer.php');
         }
         if ($res && $changed) {
             zpms_audit('patient_updated', ['patient' => $pat, 'detail' => zpms_audit_fields($changed)]);
+        }
+        // Tagged values in the patient note (web/note_tags.php).
+        if ($res && in_array('pnote', $changed, true)) {
+            zpms_note_fields_sync_patient($pat);
         }
 
         if(isset($_POST['use_ajax'])) {
@@ -885,7 +1030,10 @@ require_once(__DIR__ . '/zpms_mailer.php');
             exit();
         }
 
-        $pat = patientsClass::sgetById($params['id']);
+        $pat = zpms_live_patient($params['id']);
+        if (!$pat) {
+            zpms_patient_not_found();
+        }
 
         $dtime = getDBtime();    // make delete time same for patient and appointments
                             // so to be able to recover them later
@@ -900,6 +1048,8 @@ require_once(__DIR__ . '/zpms_mailer.php');
 
         $pat->setdeleted( $dtime );
         $pat->update();
+        // The tagged values of the patient's notes are hidden with it (web/note_tags.php).
+        zpms_note_fields_hide_for(null, $pat->getguid(), $dtime);
         zpms_audit('patient_deleted', ['patient' => $pat, 'detail' => 'appointments=' . count($app_list)]);
 
         // $pat->delete();
@@ -951,6 +1101,7 @@ require_once(__DIR__ . '/zpms_mailer.php');
 
         $pc->insert();
         zpms_audit('patient_created', ['patient' => $pc]);
+        zpms_note_fields_sync_patient($pc);
 
         $kernel->addStatus('notice', t('A new record was created for patient @name', ['name' => zpms_bold($pc->getpname())]));
 
@@ -1044,8 +1195,10 @@ require_once(__DIR__ . '/zpms_mailer.php');
             return ("patients doesn't exist");
         }
 
-        $ap = appointmentsClass::sgetById($params['id']);
-        // error_log("\bFound appointment: " . print_r($ap, 1) . "\n");
+        $ap = zpms_live_appointment($params['id']);
+        if (!$ap) {
+            zpms_patient_not_found();
+        }
 
         // Captured before any of the setters below run, so each field can
         // be diffed against what was actually already stored -- this is
@@ -1115,6 +1268,11 @@ require_once(__DIR__ . '/zpms_mailer.php');
 
         $ap->update();
         zpms_sched_set_note_for_ref(dbConnection::getConnection(), $ap->getguid(), (string)$newNote);
+        // Tagged values in the note (web/note_tags.php) -- only when the note
+        // itself changed: autosave posts the whole card on every pause.
+        if (in_array('appointment-notes', $changedFields, true)) {
+            zpms_note_fields_sync_appointment($ap);
+        }
         if (in_array('appointment-date', $changedFields, true) || in_array('appointment-place', $changedFields, true)) {
             // No longer the time that was booked: the slot is given up (kept as history).
             zpms_sched_release_slot($ap->getguid(), 'appointment_id=' . (int)$ap->getid(), 'edited');
@@ -1154,6 +1312,7 @@ require_once(__DIR__ . '/zpms_mailer.php');
         $app = $ap->getById($id);
         $app->setdeleted( getDBtime() );
         $app->update();
+        zpms_note_fields_hide_for((int)$app->getid(), null, (string)$app->getdeleted());
         zpms_sched_release_slot($app->getguid(), 'appointment_id=' . (int)$app->getid(), 'deleted');
         zpms_appointment_calendar_delete($app);
         zpms_audit_appointment('appointment_deleted', $app);
@@ -1229,8 +1388,10 @@ require_once(__DIR__ . '/zpms_mailer.php');
         }
 
         // error_log("\npatient_appointment_new: ".print_r($params, 1)."\n");
-        $p = patientsClass::sgetById( $params['id'] );
-        // echo "<pre>" . print_r( $p ) . "</pre>";
+        $p = zpms_live_patient($params['id']);
+        if (!$p) {
+            zpms_patient_not_found();
+        }
 
         $loc = locationsClassEx::sgetAll( $kernel->getCurrentLanguage() );
         // $loc = locationsClass::sgetAll();
@@ -1288,10 +1449,9 @@ require_once(__DIR__ . '/zpms_mailer.php');
 
         }
              
-        $pat = patientsClass::sgetById( $params['id'] );
+        $pat = zpms_live_patient($params['id']);
         if(!$pat) {
-            echo "User " . $params['id'] . "cannot be found!\n";
-            exit();
+            zpms_patient_not_found();
         }
 
         // Carried through as a hidden field from patient_appointment_new()
@@ -1327,6 +1487,7 @@ require_once(__DIR__ . '/zpms_mailer.php');
 
         $app->insert();
         zpms_audit('appointment_created', ['patient' => $pat, 'appointment_id' => $app->getid(), 'detail' => 'type=' . $app->getatype()]);
+        zpms_note_fields_sync_appointment($app);
         // Appointments and operations go to Google Calendar too (not free time).
         zpms_appointment_sync_to_calendar($app);
 
@@ -1614,6 +1775,21 @@ require_once(__DIR__ . '/zpms_mailer.php');
         );
         usort($pending, fn($a, $b) => strcmp($a->getappointment_datetime(), $b->getappointment_datetime()));
 
+        // "Προηγούμενα Ραντεβού" is paged: page 1 is the last 7 days (from
+        // midnight 7 days back), every page after it holds older entries,
+        // newest first, $perPage at a time.
+        global $Request;
+        $get = isset($Request) ? $Request->getParams() : $_GET;
+        $perPage = 25;
+        $previousCutoff = date('Y-m-d 00:00:00', strtotime('-7 days'));
+        $olderTotal = pendingAppointmentsClassEx::getPastPendingAppointmentsPage(null, $previousCutoff, 1)['total'];
+        $previousPages = 1 + (int)ceil($olderTotal / $perPage);
+        $previousPage = min(max(1, (int)($get['previous'] ?? 1)), $previousPages);
+        $previousRows = $previousPage === 1
+            ? pendingAppointmentsClassEx::getPastPendingAppointmentsPage($previousCutoff, null)['rows']
+            : pendingAppointmentsClassEx::getPastPendingAppointmentsPage(null, $previousCutoff, $perPage, ($previousPage - 2) * $perPage)['rows'];
+        $previousUrl = fn(int $n) => rel_url('/consultation/pending') . ($n > 1 ? '?previous=' . $n : '') . '#previous';
+
         return (Renderer::render("pending_appointments_list.zetem", [
             'pending' => $pending,
             // Every past pending_appointments row not cancelled -- newest
@@ -1622,7 +1798,12 @@ require_once(__DIR__ . '/zpms_mailer.php');
             // that just dropped off the still-pending list above by date.
             // See pendingAppointmentsClassEx::getPastPendingAppointments()'s
             // own docblock for the full reasoning.
-            'previous' => pendingAppointmentsClassEx::getPastPendingAppointments(),
+            'previous' => $previousRows,
+            'previous_page' => $previousPage,
+            'previous_pages' => $previousPages,
+            'previous_older_total' => $olderTotal,
+            'previous_prev_url' => $previousPage > 1 ? $previousUrl($previousPage - 1) : null,
+            'previous_next_url' => $previousPage < $previousPages ? $previousUrl($previousPage + 1) : null,
             // Gates the per-row "Δημιουργία Φακέλου" button -- a
             // secretary-only account sees the list but not that action,
             // same permission split pending_appointment_convert()
@@ -1793,16 +1974,69 @@ require_once(__DIR__ . '/zpms_mailer.php');
             exit();
         }
 
-        $matchedPatient = patientsClassEx::findMatchingPatient(
-            $pending->getpatient_name(),
+        // Patients who may be this person (same AMKA, name, phone, or a rare
+        // name word). The page lists them and asks before saving; a strong
+        // match (AMKA or the full name) is selected to start with.
+        $candidates = zpms_convert_candidates(
+            (string)$pending->getpatient_name(),
             $pending->getpatient_amka(),
             $pending->getpatient_phone()
         );
+        $selected = ($candidates && $candidates[0]['strong']) ? $candidates[0] : null;
 
         return (Renderer::render("pending_appointment_convert.zetem", [
             'pending' => $pending,
-            'matched_patient' => $matchedPatient,
+            'candidates' => $candidates,
+            'candidates_json' => json_encode($candidates, JSON_UNESCAPED_UNICODE),
+            'selected' => $selected,
+            'booking_when' => date('d-m-Y H:i', strtotime((string)$pending->getappointment_datetime())),
         ]));
+    }
+
+    /**
+     * patientsClassEx::findConversionCandidates() with places shown in the
+     * current language and each patient's record address -- what the
+     * convert page and its live check (/convert/candidates) display.
+     */
+    function zpms_convert_candidates(string $name, ?string $amka, ?string $phone): array {
+        global $kernel;
+        $labels = patientsClassEx::placeLabels($kernel->getCurrentLanguage());
+        $why = [
+            'amka' => t('Same AMKA'),
+            'name' => t('Same name'),
+            'phone' => t('Same telephone'),
+            'similar_name' => t('Similar name'),
+        ];
+        $out = [];
+        foreach (patientsClassEx::findConversionCandidates($name, $amka, $phone) as $c) {
+            if ($c['last']) $c['last']['place'] = $labels[$c['last']['place']] ?? $c['last']['place'];
+            $c['reason_labels'] = [];
+            foreach ($c['reasons'] as $r) $c['reason_labels'][$r] = $why[$r] ?? $r;
+            $c['age_label'] = $c['age'] !== null ? t('@age years old', ['age' => (int)$c['age']]) : '';
+            $c['url'] = rel_url('/patient/' . $c['id'] . '/edit');
+            unset($c['guid']);
+            $out[] = $c;
+        }
+        return $out;
+    }
+
+    /** POST /consultation/pending/{id}/convert/candidates -- the convert page's live check as fields change. */
+    function pending_appointment_convert_candidates($params) {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        if (rbacClass::require(ZPMS_PERM_PATIENTS_NEW_PATIENT) || rbacClass::require(ZPMS_PERM_APPOINTMENT_EDIT)) {
+            http_response_code(401);
+            echo json_encode(['candidates' => []]);
+            exit();
+        }
+        if (!csrfClass::verifyRequest()) {
+            http_response_code(400);
+            echo json_encode(['candidates' => []]);
+            exit();
+        }
+        $str = fn($k, $max) => mb_substr(trim((string)($_POST[$k] ?? '')), 0, $max);
+        echo json_encode(['candidates' => zpms_convert_candidates($str('patient-name', 200), $str('patient-amka', 32), $str('patient-telephone', 32))], JSON_UNESCAPED_UNICODE);
+        exit();
     }
 
     function pending_appointment_convert_post($params) {
@@ -1825,31 +2059,26 @@ require_once(__DIR__ . '/zpms_mailer.php');
         }
 
         $existingPatientId = trim((string)($_POST['existing-patient-id'] ?? ''));
+        $attached = false;
 
         if ($existingPatientId !== '') {
-            // Either the doctor explicitly picked a suggestion (or kept
-            // the page's own auto-selected match -- see
-            // pending_appointment_convert() above) via the hidden
-            // existing-patient-id field.
-            $pat = patientsClass::sgetById((int)$existingPatientId);
+            // The doctor chose this existing patient on the convert page and
+            // confirmed it in its dialog (pending_appointment_convert.zetem).
+            $pat = zpms_live_patient($existingPatientId);
             if (!$pat) {
                 $kernel->addStatus('error', t('The selected patient was not found.'));
                 header('location: '.rel_url('/consultation/pending/'.$pending->getid().'/convert'));
                 exit();
             }
-        } elseif (($pat = patientsClassEx::findMatchingPatient(
-            (string)($_POST['patient-name'] ?? ''),
-            $_POST['patient-amka'] ?? null,
-            $_POST['patient-telephone'] ?? null
-        )) !== null) {
-            // Safety net, not the primary path: the form should already
-            // arrive with existing-patient-id set whenever this same
-            // check found a match on page load. Re-running it here means
-            // the "attach to the existing record instead of creating a
-            // duplicate" rule holds even if the doctor edited the name/
-            // AMKA/phone fields before submitting (a fresh match against
-            // the *submitted* values, not just the pending row's
-            // original ones), or if JS never ran at all.
+            $attached = true;
+        } elseif (($_POST['confirm-new'] ?? '') !== '1'
+            && zpms_convert_candidates((string)($_POST['patient-name'] ?? ''), $_POST['patient-amka'] ?? null, $_POST['patient-telephone'] ?? null)) {
+            // Possible existing patients and no "this is a new patient"
+            // answer (no JavaScript, or the details were changed): never
+            // guess either way -- back to the page, which lists them.
+            $kernel->addStatus('warning', t('Patients who may be the same person are already on file. Choose one, or confirm that this is a new patient.'));
+            header('location: '.rel_url('/consultation/pending/'.$pending->getid().'/convert'));
+            exit();
         } else {
             $pat = new patientsClass([
                 'id' => null,
@@ -1886,6 +2115,8 @@ require_once(__DIR__ . '/zpms_mailer.php');
             'google_synced_at' => $pending->getgoogle_event_id() !== null ? getDBtime() : null,
         ]);
         $app->insert();
+        // The pending appointment's notes became this note: its tags are read now (web/note_tags.php).
+        zpms_note_fields_sync_appointment($app);
         // The booked slot now belongs to the appointment made from the pending one.
         zpms_sched_reassign_ref(dbConnection::getConnection(), $pending->getguid(), $app->getguid());
 
@@ -1893,9 +2124,13 @@ require_once(__DIR__ . '/zpms_mailer.php');
         $pending->setconverted_patient_id($pat->getid());
         $pending->setconverted_appointment_id($app->getid());
         $pending->update();
-        zpms_audit('pending_converted', ['patient' => $pat, 'appointment_id' => $app->getid(), 'detail' => 'pending_id=' . (int)$pending->getid()]);
+        zpms_audit('pending_converted', ['patient' => $pat, 'appointment_id' => $app->getid(), 'detail' => 'pending_id=' . (int)$pending->getid() . ($attached ? ' existing_patient' : ' new_patient')]);
 
-        $kernel->addStatus('notice', t('A record and an appointment were created for patient @name.', ['name' => zpms_bold($pat->getpname())]));
+        if ($attached) {
+            $kernel->addStatus('notice', t('The appointment was added to the existing record of patient @name.', ['name' => zpms_bold($pat->getpname())]));
+        } else {
+            $kernel->addStatus('notice', t('A record and an appointment were created for patient @name.', ['name' => zpms_bold($pat->getpname())]));
+        }
 
         header('location: '.rel_url('/patient/'.$pat->getid().'/edit'));
         exit();
@@ -2038,7 +2273,10 @@ require_once(__DIR__ . '/zpms_mailer.php');
 
         if(($errmsg = rbacClass::require(ZPMS_PERM_PATIENTS_EDIT_PATIENT)))return $errmsg;
 
-        $pat = patientsClass::sgetById($params['id']);
+        $pat = zpms_live_patient($params['id']);
+        if (!$pat) {
+            zpms_patient_not_found();
+        }
 
         $pat->loadFields([
             'cuser' => $kernel->getUserName(),

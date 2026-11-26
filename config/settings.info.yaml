@@ -95,12 +95,29 @@ libraries:
   # from edit_patient.zetem. A library (not styles.css) so it loads after
   # the leaky ".edit-patient form"/appointment rules it has to override.
   # Patients list (patients_list.zetem): columns, avatars, sortable headers,
-  # pager, compact mode.
+  # pager, compact/card views, stat cards and the search dropdown.
   patients-list:
     css:
       - patients_list:
         type: 'text/css'
         src: 'css/patients-list.css'
+    foot_script:
+      - patient_search:
+        type: 'text/javascript'
+        src: 'js/patient-search.js'
+        defer:
+  # "Create patient record" from a pending booking: possible existing
+  # patients and the confirmation dialog (pending_appointment_convert.zetem).
+  pending-convert:
+    css:
+      - pending_convert:
+        type: 'text/css'
+        src: 'css/pending-convert.css'
+    foot_script:
+      - pending_convert:
+        type: 'text/javascript'
+        src: 'js/pending-convert.js'
+        defer:
   patient-record:
     css:
       - patient_record:
@@ -165,6 +182,22 @@ libraries:
       - audit_log:
         type: 'text/css'
         src: 'css/audit-log.css'
+  # Clinical tags in the note boxes (docs/CLINICAL_TAGS_PLAN.md): reading and
+  # writing looks, the @ tag menu. Attached by every template with a note box.
+  note-tags:
+    css:
+      - note_tags:
+        type: 'text/css'
+        src: 'css/note-tags.css'
+    foot_script:
+      - note_tags:
+        type: 'text/javascript'
+        src: 'js/note-tags.js'
+        defer:
+      - note_box:
+        type: 'text/javascript'
+        src: 'js/note-box.js'
+        defer:
   appointment-improvements:
     css:
       - uploads:
@@ -370,6 +403,21 @@ routes:
     handler: settings_schedule_locations_save
     method: post
     access: authenticated
+  # Settings -> «Λίστες σημειώσεων» (web/note_lists.php).
+  note_lists:
+    title:
+      gr: "Λίστες σημειώσεων"
+      en: "Note lists"
+    url: "/settings/note-lists"
+    handler: note_lists_page
+    method: get
+    access: authenticated
+  note_lists_save:
+    title: "Save a note list entry"
+    url: "/settings/note-lists"
+    handler: note_lists_save
+    method: post
+    access: authenticated
   settings_mail_save:
     title: "Save email settings"
     url: "/settings/mail"
@@ -467,6 +515,12 @@ routes:
     url: /patient/new/namecheck
     handler: patient_new_check_name
     method: post
+  # Clinical tags: suggestion lists for the note boxes (web/note_tags.php).
+  note_tags_suggestions:
+    title: "Note tag suggestions"
+    url: "/notes/suggestions"
+    handler: note_tags_suggestions
+    access: authenticated
   patient_delete:
     title: "Patient delete"
     url: "/patient/{id}/delete"
@@ -622,6 +676,14 @@ routes:
     url: "/consultation/pending/{id}/convert/namecheck"
     handler: patient_new_check_name
     method: post
+  # Possible existing patients for the convert page, re-checked as the
+  # name/AMKA/phone fields change (web/js/pending-convert.js).
+  pending_appointment_convert_candidates:
+    title: "Convert-to-patient: possible existing patients"
+    url: "/consultation/pending/{id}/convert/candidates"
+    handler: pending_appointment_convert_candidates
+    method: post
+    access: authenticated
   qrgenerator:
     title:
       gr: "Δημιουργία κωδικού QR"
@@ -952,6 +1014,8 @@ modules:
     - content
     - location
     - flatpickr
+    # Quill rich-text editor (web/modules/quill/) for the notes box on /profile.
+    - quill
     - language_selector
     - message
     - backup
