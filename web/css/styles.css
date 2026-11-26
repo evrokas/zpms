@@ -2099,6 +2099,45 @@ a.btn-secondary:hover {
     color: var(--dark-gray);
 }
 
+/* "Προηγούμενα Ραντεβού" pages: page 1 is the last 7 days, older after. */
+.previous-appointments-list tr.previous-none td {
+    color: var(--dark-gray);
+    font-style: italic;
+}
+
+.previous-pager {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem 1rem;
+    padding: 0.7rem 1rem;
+    border-top: 1px solid var(--border-color);
+    font-size: 0.85rem;
+    color: var(--dark-gray);
+}
+
+.previous-pager nav {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.previous-pager a {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.9rem;
+    height: 1.9rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-md);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.previous-pager a:hover {
+    background: var(--light-gray);
+}
+
 /* Calendar sync status as a small tinted dot (green = synced, gray =
    not) rather than a bare colored glyph. */
 .pending-appointments-list table td[data-column="synced"] {

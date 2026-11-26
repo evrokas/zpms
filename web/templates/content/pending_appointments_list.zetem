@@ -59,12 +59,12 @@
 {% endif %}
 </div>
 
-<div class="patients-header">
+<div class="patients-header" id="previous">
     <h2 class="page-title">{{{t('Previous appointments')}}}</h2>
 </div>
 
 <div class="previous-appointments-list" lang="el">
-{% if(count($previous) == 0): %}
+{% if(count($previous) == 0 && $previous_older_total == 0): %}
     <div class="patients-empty">
         <i class="bx bx-history"></i>
         <p>{{{t('There are no previous appointments.')}}}</p>
@@ -79,6 +79,9 @@
             <th>{{{t('Actions')}}}</th>
         </thead>
         <tbody>
+            {% if(count($previous) == 0): %}
+            <tr class="previous-none"><td colspan="5">{{{t('No appointments in the last 7 days.')}}}</td></tr>
+            {% endif %}
             {% foreach($previous as $p): %}
             <tr>
                 <td data-column="datetime">{{$p->getappointment_datetime() | date('d-m-Y H:i')}}</td>
@@ -100,5 +103,15 @@
             {% endforeach %}
         </tbody>
     </table>
+    {% if($previous_pages > 1): %}
+    <div class="previous-pager">
+        <span>{% if($previous_page == 1): %}{{{t('Last 7 days')}}}{% else: %}{{{t('Older appointments: @count', ['count' => $previous_older_total])}}}{% endif %}</span>
+        <nav aria-label="{{{t('Previous appointments')}}}">
+            {% if($previous_prev_url): %}<a href="{{{$previous_prev_url}}}" aria-label="{{{t('Previous page')}}}">&lsaquo;</a>{% endif %}
+            <span>{{{t('Page @current of @last', ['current' => $previous_page, 'last' => $previous_pages])}}}</span>
+            {% if($previous_next_url): %}<a href="{{{$previous_next_url}}}" aria-label="{{{t('Next page')}}}">&rsaquo;</a>{% endif %}
+        </nav>
+    </div>
+    {% endif %}
 {% endif %}
 </div>

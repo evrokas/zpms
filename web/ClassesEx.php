@@ -849,4 +849,32 @@ class pendingAppointmentsClassEx extends pendingAppointmentsClass {
         usort($rows, fn($a, $b) => strcmp($b->getappointment_datetime(), $a->getappointment_datetime()));
         return $rows;
     }
+
+    /**
+     * One page of the same history, newest first: `$since` keeps rows at or
+     * after that time, `$before` rows before it (either may be null). Returns
+     * ['rows' => [...], 'total' => n] where total counts every matching row.
+     */
+    static function getPastPendingAppointmentsPage(?string $since, ?string $before, ?int $limit = null, int $offset = 0): array {
+        $db = dbConnection::getConnection();
+        $where = 'appointment_datetime < NOW() AND cancelled_at IS NULL';
+        $bind = [];
+        if ($since !== null) { $where .= ' AND appointment_datetime >= ?'; $bind[] = $since; }
+        if ($before !== null) { $where .= ' AND appointment_datetime < ?'; $bind[] = $before; }
+        $count = $db->prepare("SELECT COUNT(*) FROM pending_appointments WHERE $where");
+        $count->execute($bind);
+        $sql = "SELECT * FROM pending_appointments WHERE $where ORDER BY appointment_datetime DESC, id DESC";
+        if ($limit !== null) {
+            $sql .= ' LIMIT ' . max(1, $limit) . ' OFFSET ' . max(0, $offset);
+        }
+        $st = $db->prepare($sql);
+        $st->execute($bind);
+        $rows = [];
+        while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
+            $r = new pendingAppointmentsClass('pending_appointments');
+            $r->loadFields($row);
+            $rows[] = $r;
+        }
+        return ['rows' => $rows, 'total' => (int)$count->fetchColumn()];
+    }
 }

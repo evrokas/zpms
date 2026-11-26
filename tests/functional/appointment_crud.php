@@ -310,7 +310,7 @@ function zpms_functional_appointment_crud(TestRunner $runner, TestHttpClient $ht
             'guid' => guid(), 'cuser' => 'test-fixture', 'cdate' => getDBtime(),
             'patient_name' => 'Ασθενής Προηγούμενου Ραντεβού',
             'patient_phone' => '2109998888',
-            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-30 days')),
+            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-3 days')),
             'location' => 'Previous Appt Clinic',
             'google_event_id' => 'test-fixture-calendar-event-' . guid(),
             'google_synced_at' => getDBtime(),
@@ -328,7 +328,7 @@ function zpms_functional_appointment_crud(TestRunner $runner, TestHttpClient $ht
         $paNoCalendar = new pendingAppointmentsClass([
             'guid' => guid(), 'cuser' => 'test-fixture', 'cdate' => getDBtime(),
             'patient_name' => 'Ασθενής Χωρίς Ημερολόγιο',
-            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-30 days')),
+            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-3 days')),
             'location' => 'Non-Calendar Clinic',
         ]);
         $paNoCalendar->insert();
@@ -344,7 +344,7 @@ function zpms_functional_appointment_crud(TestRunner $runner, TestHttpClient $ht
         $paCancelled = new pendingAppointmentsClass([
             'guid' => guid(), 'cuser' => 'test-fixture', 'cdate' => getDBtime(),
             'patient_name' => 'Ασθενής Ακυρωμένου Ραντεβού',
-            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-30 days')),
+            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-3 days')),
             'location' => 'Cancelled Appt Clinic',
             'google_event_id' => 'test-fixture-calendar-event-' . guid(),
             'google_synced_at' => getDBtime(),
@@ -384,7 +384,7 @@ function zpms_functional_appointment_crud(TestRunner $runner, TestHttpClient $ht
         $paConverted = new pendingAppointmentsClass([
             'guid' => guid(), 'cuser' => 'test-fixture', 'cdate' => getDBtime(),
             'patient_name' => $convertedPatient->getpname(),
-            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-30 days')),
+            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-3 days')),
             'location' => 'Converted Appt Clinic',
             'converted_at' => getDBtime(),
             'converted_patient_id' => $convertedPatient->getid(),
@@ -422,6 +422,29 @@ function zpms_functional_appointment_crud(TestRunner $runner, TestHttpClient $ht
         assert_contains($convertedPatient->getpname(), $previousSection, 'previous appointments section does not list the converted fixture');
         assert_contains('href="/patient/' . $convertedPatient->getid() . '/edit"', $previousSection, 'converted fixture in previous appointments should link to its real patient record');
         assert_not_contains('/consultation/pending/' . $paConverted->getid() . '/edit', $previousSection, 'a converted appointment should not offer a reschedule link');
+
+        // Paging: page 1 is the last 7 days only; an older entry is on the
+        // next page, reached through the pager link.
+        $paOld = new pendingAppointmentsClass([
+            'guid' => guid(), 'cuser' => 'test-fixture', 'cdate' => getDBtime(),
+            'patient_name' => 'Ασθενής Παλαιού Ραντεβού',
+            'appointment_datetime' => date('Y-m-d H:i:s', strtotime('-40 days')),
+            'location' => 'Old Appt Clinic',
+        ]);
+        $paOld->insert();
+        $first = $http->get('/consultation/pending');
+        $firstPrevious = substr($first['body'], strpos($first['body'], 'Προηγούμενα Ραντεβού'));
+        assert_not_contains('Ασθενής Παλαιού Ραντεβού', $firstPrevious, 'an entry older than 7 days must not be on the first page');
+        assert_contains('Ασθενής Προηγούμενου Ραντεβού', $firstPrevious, 'an entry from 3 days ago belongs on the first page');
+        assert_contains('previous-pager', $first['body'], 'older entries exist, so the previous list needs a pager');
+        assert_contains('/consultation/pending?previous=2#previous', $first['body'], 'the pager does not link to page 2');
+        $second = $http->get('/consultation/pending?previous=2');
+        assert_equal(200, $second['status'], 'page 2 of previous appointments did not return 200');
+        $secondPrevious = substr($second['body'], strpos($second['body'], 'Προηγούμενα Ραντεβού'));
+        assert_contains('Ασθενής Παλαιού Ραντεβού', $secondPrevious, 'page 2 does not list the entry older than 7 days');
+        assert_not_contains('Ασθενής Προηγούμενου Ραντεβού', $secondPrevious, 'page 2 must not repeat the last 7 days');
+        assert_contains('Ασθενής Επόμενου Ραντεβού', $second['body'], 'the still-pending list must stay on every page');
+        assert_equal(200, $http->get('/consultation/pending?previous=999')['status'], 'a page number past the end must still render');
     });
 
     $runner->add('the Home Screen has an appointments card linking to the pending/previous appointments page', function () use ($http) {

@@ -1791,6 +1791,21 @@ require_once(__DIR__ . '/zpms_mailer.php');
         );
         usort($pending, fn($a, $b) => strcmp($a->getappointment_datetime(), $b->getappointment_datetime()));
 
+        // "Προηγούμενα Ραντεβού" is paged: page 1 is the last 7 days (from
+        // midnight 7 days back), every page after it holds older entries,
+        // newest first, $perPage at a time.
+        global $Request;
+        $get = isset($Request) ? $Request->getParams() : $_GET;
+        $perPage = 25;
+        $previousCutoff = date('Y-m-d 00:00:00', strtotime('-7 days'));
+        $olderTotal = pendingAppointmentsClassEx::getPastPendingAppointmentsPage(null, $previousCutoff, 1)['total'];
+        $previousPages = 1 + (int)ceil($olderTotal / $perPage);
+        $previousPage = min(max(1, (int)($get['previous'] ?? 1)), $previousPages);
+        $previousRows = $previousPage === 1
+            ? pendingAppointmentsClassEx::getPastPendingAppointmentsPage($previousCutoff, null)['rows']
+            : pendingAppointmentsClassEx::getPastPendingAppointmentsPage(null, $previousCutoff, $perPage, ($previousPage - 2) * $perPage)['rows'];
+        $previousUrl = fn(int $n) => rel_url('/consultation/pending') . ($n > 1 ? '?previous=' . $n : '') . '#previous';
+
         return (Renderer::render("pending_appointments_list.zetem", [
             'pending' => $pending,
             // Every past pending_appointments row not cancelled -- newest
@@ -1799,7 +1814,12 @@ require_once(__DIR__ . '/zpms_mailer.php');
             // that just dropped off the still-pending list above by date.
             // See pendingAppointmentsClassEx::getPastPendingAppointments()'s
             // own docblock for the full reasoning.
-            'previous' => pendingAppointmentsClassEx::getPastPendingAppointments(),
+            'previous' => $previousRows,
+            'previous_page' => $previousPage,
+            'previous_pages' => $previousPages,
+            'previous_older_total' => $olderTotal,
+            'previous_prev_url' => $previousPage > 1 ? $previousUrl($previousPage - 1) : null,
+            'previous_next_url' => $previousPage < $previousPages ? $previousUrl($previousPage + 1) : null,
             // Gates the per-row "Δημιουργία Φακέλου" button -- a
             // secretary-only account sees the list but not that action,
             // same permission split pending_appointment_convert()
