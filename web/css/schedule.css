@@ -5,37 +5,61 @@
 
 .sched-notice { padding: 0.8rem 1rem; background: var(--light-gray); border: 1px solid var(--border-color); border-radius: var(--border-radius-md); }
 
-.sched-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.7rem; margin: 0 0 var(--spacing-sm); }
+.sched-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.6rem; }
 .sched-grow { flex: 1; }
-.sched-range { font-variant-numeric: tabular-nums; }
+.sched-range { font-size: 1.1rem; font-variant-numeric: tabular-nums; padding: 0 0.3rem; white-space: nowrap; }
 
 .sched-btn {
-    display: inline-flex; align-items: center; gap: 0.3rem;
+    display: inline-flex; align-items: center; gap: 0.35rem;
     padding: 0.45rem 0.85rem; font: inherit; font-size: 0.88rem;
     color: var(--text); background: #fff; text-decoration: none;
     border: 1px solid var(--border-color); border-radius: var(--border-radius-md); cursor: pointer;
 }
+.sched-btn i { font-size: 1.1rem; color: var(--primary); }
+.sched-btn.icon { justify-content: center; min-width: 2.4rem; padding: 0.45rem 0.5rem; }
 .sched-btn.pri { background: var(--primary); color: #fff; border-color: var(--primary); }
+.sched-btn.pri i { color: #fff; }
 .sched-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.sched-btn:focus-visible, .sched-seg button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sched-btn:focus-visible, .sched-tl:focus-visible, .sched-tabs a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-.sched-tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; border-bottom: 1px solid var(--border-color); margin: 0 0 0.8rem; }
-.sched-tabs a { padding: 0.5rem 0.9rem; color: var(--dark-gray); text-decoration: none; border: 1px solid transparent; border-bottom: 0; border-radius: var(--border-radius-md) var(--border-radius-md) 0 0; }
-.sched-tabs a.on { color: var(--primary); background: var(--light-gray); border-color: var(--border-color); font-weight: 600; }
+/* Location tabs: one row that scrolls sideways (the arrow scrolls it, see schedule.js). */
+.sched-loctabs { display: flex; align-items: center; gap: 0.5rem; }
+.sched-tabs { display: flex; gap: 0.45rem; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.sched-tabs::-webkit-scrollbar { display: none; }
+.sched-tabs a { display: inline-flex; align-items: center; gap: 0.45rem; flex: none; padding: 0.5rem 0.9rem; color: var(--dark-gray); text-decoration: none; white-space: nowrap; background: #fff; border: 1px solid var(--border-color); border-radius: var(--border-radius-md); font-size: 0.88rem; }
+.sched-tabs a i { font-size: 1.1rem; }
+.sched-tabs a.on { color: #fff; background: var(--primary); border-color: var(--primary); font-weight: 600; }
 
-.sched-tool { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.7rem; margin: 0 0 0.6rem; font-size: 0.85rem; color: var(--dark-gray); }
-.sched-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border-color); border-radius: var(--border-radius-md); overflow: hidden; }
-.sched-seg button { padding: 0.4rem 0.8rem; font: inherit; font-size: 0.85rem; background: #fff; color: var(--text); border: 0; border-left: 1px solid var(--border-color); cursor: pointer; }
-.sched-seg button:first-child { border-left: 0; }
-.sched-seg button.on { background: var(--light-gray); color: var(--primary); font-weight: 600; }
+/* The five drag tools: each its own colour (--tc) and tint (--tbg). */
+.t-book { --tc: var(--primary); --tbg: #e3f0f3; }
+.t-available { --tc: #2f9e44; --tbg: #e6f4e7; }
+.t-surgery { --tc: #b45f06; --tbg: #f6e3c4; }
+.t-hold { --tc: #5d6d70; --tbg: #e6ebec; }
+.t-clear { --tc: #7b61a8; --tbg: #eee9f6; }
+.sched-tool-head { display: flex; align-items: center; gap: 0.45rem; margin: 0 0 0.55rem; font-size: 0.78rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--dark-gray); }
+.sched-tool-head i { font-size: 1.1rem; color: var(--primary); }
+.sched-tools { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; }
+.sched-tl { position: relative; display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.6rem 0.7rem 1.25rem; text-align: left; font: inherit; color: var(--text); background: #fff; border: 1px solid var(--border-color); border-left: 4px solid var(--tc); border-radius: var(--border-radius-md); cursor: pointer; }
+.sched-tl .num { position: absolute; top: 0.45rem; left: 0.55rem; font-size: 0.64rem; font-weight: 600; color: var(--tc); font-variant-numeric: tabular-nums; }
+.sched-tl .ic { display: grid; place-items: center; flex: none; width: 2.1rem; height: 2.1rem; margin-top: 0.55rem; border-radius: 50%; background: var(--tbg); color: var(--tc); font-size: 1.2rem; }
+.sched-tl .tx b { display: block; font-size: 0.95rem; }
+.sched-tl .tx small { display: block; margin-top: 0.1rem; color: var(--dark-gray); font-size: 0.76rem; line-height: 1.3; }
+.sched-tl .act { display: none; position: absolute; right: 0.55rem; bottom: 0.3rem; align-items: center; gap: 0.1rem; font-size: 0.68rem; font-weight: 600; color: var(--tc); }
+.sched-tl.on { background: var(--tbg); border-color: var(--tc); box-shadow: 0 0 0 1px var(--tc), var(--shadow-primary-md); }
+.sched-tl.on .ic { background: var(--tc); color: #fff; }
+.sched-tl.on .act { display: inline-flex; }
+.sched-instr { display: flex; align-items: center; gap: 0.55rem; margin: 0.6rem 0 0; padding: 0.5rem 0.75rem; font-size: 0.88rem; background: var(--tbg); border-left: 4px solid var(--tc); border-radius: var(--border-radius-md); }
+.sched-instr i { font-size: 1.2rem; color: var(--tc); }
 
-.sched-legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin: 0 0 0.6rem; font-size: 0.78rem; color: var(--dark-gray); }
-.sched-legend i { display: inline-block; width: 14px; height: 14px; margin-right: 0.35rem; border-radius: 3px; border: 1px solid var(--border-color); vertical-align: -3px; }
+.sched-legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; font-size: 0.78rem; color: var(--dark-gray); }
+.sched-legend span { display: inline-flex; align-items: center; }
+.sched-legend i { display: inline-block; width: 15px; height: 15px; margin-right: 0.4rem; border-radius: 4px; border: 1px solid var(--border-color); }
 .sw-avail { background: #e6f4e7; }
 .sw-resv { background: #2b6cb0; }
 .sw-opsurg { background: #b45f06; }
 .sw-hold { background: repeating-linear-gradient(135deg, #c9d2d4 0 4px, #dbe2e3 4px 8px); }
-.sw-surg { background: #f6e3c4; }
+.sw-surg { background: #f6e3c4; box-shadow: inset 0 2px 0 #e0a800; }
+.sw-released { background: #e6f4e7; outline: 1.5px dashed #a3202c; outline-offset: -3px; }
 .sw-shadow { background: repeating-linear-gradient(135deg, #f3dcdc 0 4px, #ead0d0 4px 8px); }
 
 .sched-cal { max-height: 34rem; overflow: auto; background: #fff; border: 1px solid var(--border-color); border-radius: var(--border-radius-lg); }
@@ -175,3 +199,138 @@
 .booking-picker .input-div.pulse { animation: booking-pulse 0.9s ease-out 1; }
 @keyframes booking-pulse { 0% { transform: translateX(0); } 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(3px); } 100% { transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) { .booking-picker .input-div.pulse { animation: none; } }
+
+/* ===== Schedule page layout (schedule.zetem): the week and its settings,
+   location tabs, drag tools, legend, calendar and selection panel, each in
+   its own card. Scoped to .sched-page so the booking picker and Settings,
+   which share some of the classes above, are not affected. ===== */
+
+/* The calendar gets the room: same mechanism as the patient record (patient-record.css). */
+.wrapper:has(.sched-page) { max-width: min(1400px, 100%); }
+
+.sched-page { display: flex; flex-direction: column; gap: 0.85rem; }
+.sched-title { display: flex; align-items: center; gap: 0.55rem; }
+.sched-title i { font-size: 1.7rem; color: var(--primary); }
+.sched-title h2 { margin: 0; font-family: var(--font-heading); font-size: 1.55rem; color: var(--text); }
+.sched-card { margin: 0; padding: 0.6rem 0.8rem; background: #fff; border: 1px solid var(--border-color); border-radius: var(--border-radius-lg); box-shadow: var(--shadow-primary-sm); }
+.sched-page .sched-tool { padding: 0.7rem 0.8rem 0.8rem; }
+
+/* calendar card */
+.sched-cal-card { padding: 0; overflow: hidden; }
+.sched-cal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.55rem; padding: 0.6rem 0.9rem; border-bottom: 1px solid var(--border-color); }
+.sched-cal-head i { font-size: 1.3rem; color: var(--primary); }
+.sched-cal-head b { font-size: 1.02rem; }
+.sched-cal-head .meta { color: var(--dark-gray); font-size: 0.8rem; }
+.sched-page .sched-cal { max-height: 46rem; border: 0; border-radius: 0; }
+
+/* The week: a header row, then one column per day. The 15-minute cells stay
+   the drag targets; bookings, labels and the selection are drawn over them as
+   cards that let the pointer through to the cells (pointer-events: none). */
+.sched-grid.sched-week { grid-template-columns: 3.6rem repeat(6, minmax(8rem, 1fr)); min-width: 54rem; font-size: 0.72rem; }
+.sched-week .h { font-size: 0.85rem; }
+.sched-week .h small { font-size: 0.74rem; }
+.sched-week .h.today { background: #e3f0f3; }
+.sched-week .h.tc { display: grid; place-items: center; }
+.sched-week .h.tc i { font-size: 1.1rem; color: var(--dark-gray); }
+.sched-week .tcol .t { transform: translateY(-0.45rem); }
+.sched-week .dcol { position: relative; }
+.sched-week .dcol.today .s:not(.avail):not(.surgery):not(.shadow) { background-color: rgba(3, 99, 121, 0.035); }
+.sched-week .s { padding: 0; }
+.sched-week .s.resv, .sched-week .s.resv.opsurg { background: #e6f4e7; box-shadow: none; border-top-color: var(--medium-gray); }
+.sched-week .s.hold { background: #eef1f2; box-shadow: none; }
+.sched-week .s.sel { background: var(--tbg); border-top-color: var(--medium-gray); }
+.sched-week .s.released { outline: 0; }
+
+.sched-week .ov { position: absolute; left: 3px; right: 3px; z-index: 2; box-sizing: border-box; overflow: hidden; pointer-events: none; font-size: 0.74rem; line-height: 1.25; }
+.sched-week .ov .hd { display: flex; justify-content: space-between; gap: 0.4rem; white-space: nowrap; }
+.sched-week .ov .hd b { overflow: hidden; text-overflow: ellipsis; }
+.sched-week .ov .hd span { flex: none; font-size: 0.68rem; opacity: 0.85; font-variant-numeric: tabular-nums; }
+.sched-week .ov .n { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sched-week .ov .bx { margin-right: 0.2rem; vertical-align: -2px; }
+.sched-week .ov.card { padding: 3px 7px; border-radius: 5px; color: #fff; }
+.sched-week .ov.resv { background: #2b6cb0; box-shadow: inset 4px 0 0 #1a4480, var(--shadow-sm); }
+.sched-week .ov.opsurg { background: #b45f06; box-shadow: inset 4px 0 0 #7a3f04, var(--shadow-sm); }
+.sched-week .ov.seen { background: #2b6cb0 repeating-linear-gradient(135deg, rgba(255,255,255,0.22) 0 5px, transparent 5px 10px); box-shadow: inset 4px 0 0 #1a4480; outline: 1px dashed rgba(255,255,255,0.85); outline-offset: -3px; }
+.sched-week .ov.seen.opsurg { background-color: #b45f06; box-shadow: inset 4px 0 0 #7a3f04; }
+.sched-week .ov.hold { background: #dbe2e3; color: #1f2a2c; box-shadow: inset 4px 0 0 #5d6d70; }
+/* labels of the background blocks: free and shade at the top, surgery here at the bottom (a booked operation usually starts at the top) */
+.sched-week .ov.lbl { left: 0; right: 0; z-index: 1; padding: 2px 6px; }
+.sched-week .ov.lbl.avail { color: #1f5d26; font-size: 0.7rem; opacity: 0.85; }
+.sched-week .ov.lbl.surgery { display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 4px; color: #7a4a05; box-shadow: inset 0 2px 0 #e0a800; }
+.sched-week .ov.lbl.shadow { color: #8a2a2a; border-top: 2px dotted #c98585; border-bottom: 2px dotted #c98585; }
+.sched-week .ov.lbl.shadow b { font-size: 0.74rem; }
+.sched-week .ov.rel { left: 6px; right: 6px; z-index: 2; padding: 1px 5px; border: 1.5px dashed #a3202c; border-radius: 4px; color: #a3202c; font-size: 0.68rem; }
+.sched-week .ov.sel { z-index: 4; left: 2px; right: 2px; padding: 3px 7px; border-radius: 6px; background: var(--tc); color: #fff; font-weight: 600; box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--tc), var(--shadow-md); }
+.sched-week .ov.sel.t-surgery { color: #fff; }
+.sched-week .ov.sel::before, .sched-week .ov.sel::after { content: ""; position: absolute; left: 50%; width: 26px; margin-left: -13px; height: 4px; border-radius: 2px; background: #fff; }
+.sched-week .ov.sel::before { top: 3px; }
+.sched-week .ov.sel::after { bottom: 3px; }
+.sched-week .ov.sel .n { padding-top: 4px; }
+.sched-week .dcol.past .ov { opacity: 0.6; }
+.sched-week .now { position: absolute; left: 0; right: 0; height: 0; z-index: 5; border-top: 2px solid var(--error); pointer-events: none; }
+.sched-week .now::before { content: ""; position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--error); }
+
+/* selection panel: what is selected | note or reason | the server's check; actions below */
+.sched-page .sched-panel { margin: 0; padding: 0; min-height: 0; background: #fff; overflow: hidden; }
+.sched-page .sched-panel > .hint { margin: 0; padding: 0.8rem 1rem; }
+.sched-page .sched-panel > .sched-msgs { margin: 0; padding: 0 1rem 0.8rem; }
+.sp-grid { display: grid; grid-template-columns: minmax(15rem, 1.05fr) minmax(16rem, 1.3fr) minmax(18rem, 1.5fr); }
+.sp-grid > section { padding: 0.8rem 1rem; border-left: 1px solid var(--border-color); }
+.sp-grid > section:first-child { border-left: 0; background: var(--light-gray); }
+.sp-h { margin: 0 0 0.45rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dark-gray); }
+.sp-badge { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.6rem; font-size: 0.78rem; font-weight: 600; color: var(--tc); background: var(--tbg); border: 1px solid var(--tc); border-radius: 999px; }
+.sp-when { margin: 0.45rem 0 0.15rem; font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sp-meta { margin: 0; color: var(--dark-gray); font-size: 0.84rem; }
+.sp-nudge { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.7rem; }
+.sp-nudge .sched-btn { padding: 0.3rem 0.6rem; font-size: 0.8rem; }
+.sp-field label { display: block; margin-bottom: 0.3rem; font-size: 0.8rem; font-weight: 600; color: var(--dark-gray); }
+.sp-field label em { font-style: normal; color: #a3202c; }
+.sched-page .sp-field input[type="text"] { width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem; font: inherit; font-size: 0.9rem; color: var(--text); background: #fff; border: 1px solid var(--border-color); border-radius: var(--border-radius-md); }
+.sched-page .sp-field input.req:placeholder-shown { border-color: #e8b94a; background: #fffaf0; }
+.sp-cnt { margin-top: 0.2rem; font-size: 0.72rem; color: var(--dark-gray); text-align: right; font-variant-numeric: tabular-nums; }
+.sp-status { display: flex; gap: 0.6rem; padding: 0.6rem 0.75rem; border: 1px solid; border-radius: var(--border-radius-md); }
+.sp-status > i { flex: none; font-size: 1.4rem; }
+.sp-status b { display: block; margin-bottom: 0.1rem; }
+.sp-status p { margin: 0 0 0.15rem; font-size: 0.84rem; }
+.sp-status.ok { background: #e6f4e7; border-color: #8fcf95; color: #1f5d26; }
+.sp-status.warn { background: #fff3d6; border-color: #e8b94a; color: #6b4a00; }
+.sp-status.bad { background: #fde8ea; border-color: #e49aa3; color: #a3202c; }
+.sp-status.wait { background: var(--light-gray); border-color: var(--border-color); color: var(--dark-gray); }
+.sched-page .sched-suggest button { background: #fff; }
+.sp-override { margin-top: 0.55rem; padding: 0.5rem 0.65rem; font-size: 0.84rem; color: #8a2a2a; background: #fff; border: 1px solid #c98585; border-radius: var(--border-radius-md); }
+.sp-override .lk { display: flex; align-items: center; gap: 0.25rem; margin-bottom: 0.25rem; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+.sp-override label { display: flex; align-items: flex-start; gap: 0.4rem; }
+.sp-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem; padding: 0.65rem 1rem; border-top: 1px solid var(--border-color); }
+.sp-acts .tip { margin-right: auto; color: var(--dark-gray); font-size: 0.8rem; }
+.sp-acts .sched-btn.pri { padding: 0.6rem 1.2rem; font-size: 0.95rem; background: var(--tc); border-color: var(--tc); }
+
+@media (max-width: 1000px) {
+    .sched-tools { display: flex; overflow-x: auto; scrollbar-width: none; }
+    .sched-tl { flex: 0 0 11rem; }
+    .sp-grid { grid-template-columns: 1fr 1fr; }
+    .sp-grid > section:last-child { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border-color); }
+}
+@media (max-width: 700px) {
+    .sched-title h2 { font-size: 1.3rem; }
+    .sched-bar .sched-range { order: -1; flex: 1 0 100%; text-align: center; }
+    .sched-bar .sched-grow, .sched-bar .lbl { display: none; }
+    .sched-tl { flex-basis: 9.5rem; }
+    .sched-tl .tx small, .sched-tl .act { display: none; }
+    .sched-legend { font-size: 0.72rem; gap: 0.3rem 0.8rem; }
+    .sched-cal-head .meta { display: none; }
+    .sched-grid.sched-week { grid-template-columns: 3rem repeat(6, 7.5rem); min-width: 0; }
+    .sched-week .tcol { position: sticky; left: 0; z-index: 4; background: #fff; }
+    .sched-week .h.tc { position: sticky; left: 0; z-index: 6; }
+    .sched-week .ov .hd span { display: none; }
+    .sched-page .sched-cal { max-height: 30rem; }
+    /* the selection panel becomes a sheet at the bottom of the screen */
+    .sched-page .sched-panel.has-sel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; max-height: 62vh; overflow-y: auto; border-radius: 16px 16px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.18); }
+    .sched-page .sched-panel.has-sel::before { content: ""; display: block; width: 44px; height: 5px; margin: 8px auto 0; border-radius: 3px; background: var(--border-color); }
+    .sched-page:has(.sched-panel.has-sel) { padding-bottom: 60vh; }
+    .sp-grid { display: block; }
+    .sp-grid > section { border-left: 0; border-top: 1px solid var(--border-color); }
+    .sp-grid > section:first-child { border-top: 0; background: #fff; }
+    .sp-acts { position: sticky; bottom: 0; background: #fff; }
+    .sp-acts .tip { display: none; }
+    .sp-acts .sched-btn.pri { flex: 1; justify-content: center; }
+}

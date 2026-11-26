@@ -31,6 +31,7 @@ function zpms_static_dictionary_terms(TestRunner $runner): void {
         'web/templates/apps/genqr/genqr.zetem',
         'web/templates/content/audit_log.zetem',
         'web/templates/content/system_update.zetem',
+        'web/templates/content/schedule.zetem',
     ];
     $phpFiles = [
         'web/index.php',
@@ -38,6 +39,7 @@ function zpms_static_dictionary_terms(TestRunner $runner): void {
         'web/zpms_mailer.php',
         'web/audit.php',
         'web/system_update.php',
+        'web/schedule_pages.php',
     ];
 
     foreach (array_merge($templates, $phpFiles) as $rel) {

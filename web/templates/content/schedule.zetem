@@ -2,13 +2,19 @@
 {% attach_library('schedule') %}
 {#
   schedule.zetem -- the appointment schedule (/schedule), rendered by
-  schedule_view() in web/schedule_pages.php. The calendar itself is drawn by
-  web/js/schedule.js from the JSON in #schedule-data; this template only holds
-  the page chrome. The weekly pattern and travel times are edited in Settings
-  (settings.zetem, web/js/schedule-setup.js).
+  schedule_view() in web/schedule_pages.php. Five areas: the week and its
+  settings, the location tabs, the drag tools, the calendar and the selection
+  panel. The calendar and the panel are drawn by web/js/schedule.js from the
+  JSON in #schedule-data; this template only holds the page chrome. The weekly
+  pattern and travel times are edited in Settings (settings.zetem,
+  web/js/schedule-setup.js).
 #}
 
-<h2 class="sr-only">{{{t('Appointment schedule')}}}</h2>
+<div class="sched-page">
+<div class="sched-title">
+    <i class="bx bx-calendar-week" aria-hidden="true"></i>
+    <h2>{{{t('Appointment schedule')}}}</h2>
+</div>
 
 {% if($missing_table): %}
 <p class="sched-notice">{{{t('The schedule tables do not exist yet. Create them as described in the README, then reload this page.')}}}</p>
@@ -16,47 +22,65 @@
 
 <script type="application/json" id="schedule-data">{{ $model_json }}</script>
 
-<div class="sched-bar">
-    <a class="sched-btn" href="{{{$prev_url}}}" aria-label="{{{t('Previous week')}}}">&lsaquo;</a>
+<div class="sched-card sched-bar">
+    <a class="sched-btn icon" href="{{{$prev_url}}}" aria-label="{{{t('Previous week')}}}"><i class="bx bx-chevron-left"></i></a>
     <strong class="sched-range">{{{$range_label}}}</strong>
-    <a class="sched-btn" href="{{{$next_url}}}" aria-label="{{{t('Next week')}}}">&rsaquo;</a>
-    <a class="sched-btn" href="{{{$today_url}}}">{{{t('Today')}}}</a>
+    <a class="sched-btn icon" href="{{{$next_url}}}" aria-label="{{{t('Next week')}}}"><i class="bx bx-chevron-right"></i></a>
+    <a class="sched-btn" href="{{{$today_url}}}"><i class="bx bx-calendar-check"></i>{{{t('Today')}}}</a>
     <span class="sched-grow"></span>
-    <a class="sched-btn" href="{{{$cancelled_toggle_url}}}">{{($show_cancelled) ? t('Hide cancelled') : t('Show cancelled')}}</a>
-    <a class="sched-btn" href="{{{$cancelled_list_url}}}">{{{t('Cancelled bookings')}}}</a>
+    <a class="sched-btn" href="{{{$cancelled_toggle_url}}}" title="{{($show_cancelled) ? t('Hide cancelled') : t('Show cancelled')}}"><i class="bx {{($show_cancelled) ? 'bx-hide' : 'bx-show'}}"></i><span class="lbl">{{($show_cancelled) ? t('Hide cancelled') : t('Show cancelled')}}</span></a>
+    <a class="sched-btn" href="{{{$cancelled_list_url}}}" title="{{{t('Cancelled bookings')}}}"><i class="bx bx-list-ul"></i><span class="lbl">{{{t('Cancelled bookings')}}}</span></a>
     {% if($setup_url): %}
-    <a class="sched-btn" href="{{{$setup_url}}}"><i class="bx bx-cog"></i> {{{t('Schedule setup')}}}</a>
+    <a class="sched-btn" href="{{{$setup_url}}}" title="{{{t('Schedule setup')}}}"><i class="bx bx-cog"></i><span class="lbl">{{{t('Schedule setup')}}}</span></a>
     {% endif %}
 </div>
 
-<nav class="sched-tabs" aria-label="{{{t('Location')}}}">
-    {% foreach($loc_tabs as $tab): %}
-    <a href="{{{$tab['url']}}}" class="{{($tab['active']) ? 'on' : ''}}" {{($tab['active']) ? 'aria-current="page"' : ''}}>{{{$tab['name']}}}</a>
-    {% endforeach %}
-</nav>
-
-<div class="sched-tool">
-    <span>{{{t('Drag on the calendar to:')}}}</span>
-    <span class="sched-seg" id="sched-tools" role="group">
-        <button type="button" class="on" data-tool="book">{{{t('Make an appointment')}}}</button>
-        <button type="button" data-tool="available">{{{t('Open')}}}</button>
-        <button type="button" data-tool="surgery">{{{t('Surgery')}}}</button>
-        <button type="button" data-tool="hold">{{{t('Reserve')}}}</button>
-        <button type="button" data-tool="clear">{{{t('Back to the pattern')}}}</button>
-    </span>
+<div class="sched-card sched-loctabs">
+    <nav class="sched-tabs" id="sched-tabs" aria-label="{{{t('Location')}}}">
+        {% foreach($loc_tabs as $tab): %}
+        <a href="{{{$tab['url']}}}" class="{{($tab['active']) ? 'on' : ''}}" {{($tab['active']) ? 'aria-current="page"' : ''}}><i class="bx {{{$tab['icon']}}}"></i>{{{$tab['name']}}}</a>
+        {% endforeach %}
+    </nav>
+    <button type="button" class="sched-btn icon" id="sched-tabs-more" aria-label="{{{t('More locations')}}}" hidden><i class="bx bx-chevron-right"></i></button>
 </div>
 
-<p class="sched-legend">
+<div class="sched-card sched-tool">
+    <div class="sched-tool-head"><i class="bx bx-move"></i>{{{t('Drag on the calendar to:')}}}</div>
+    <div class="sched-tools" id="sched-tools" role="group" aria-label="{{{t('Drag on the calendar to:')}}}">
+        {% foreach($tools as $i => $tl): %}
+        <button type="button" class="sched-tl t-{{{$tl[0]}}}{{($i === 0) ? ' on' : ''}}" data-tool="{{{$tl[0]}}}" data-instr="{{{$tl[4]}}}" aria-pressed="{{($i === 0) ? 'true' : 'false'}}">
+            <span class="num">0{{{$i + 1}}}</span>
+            <span class="ic"><i class="bx {{{$tl[1]}}}"></i></span>
+            <span class="tx"><b>{{{$tl[2]}}}</b><small>{{{$tl[3]}}}</small></span>
+            <span class="act"><i class="bx bx-check"></i>{{{t('active')}}}</span>
+        </button>
+        {% endforeach %}
+    </div>
+    <p class="sched-instr t-book" id="sched-instr"><i class="bx bx-pointer"></i><span>{{{$tools[0][4]}}}</span></p>
+</div>
+
+<p class="sched-card sched-legend">
     <span><i class="sw-avail"></i>{{{t('Free')}}}</span>
     <span><i class="sw-resv"></i>{{{t('Booked appointment')}}}</span>
     <span><i class="sw-opsurg"></i>{{{t('Booked operation')}}}</span>
     <span><i class="sw-seen"></i>{{{t('Appointment not held on the schedule (patient record)')}}}</span>
     <span><i class="sw-hold"></i>{{{t('Reserved, with a reason')}}}</span>
-    <span><i class="sw-surg"></i>{{{t('Surgery')}}}</span>
+    <span><i class="sw-surg"></i>{{{t('Surgery at this location')}}}</span>
     <span><i class="sw-shadow"></i>{{{t('Surgery or booking elsewhere (plus travel)')}}}</span>
+    {% if($show_cancelled): %}
+    <span><i class="sw-released"></i>{{{t('Cancelled booking')}}}</span>
+    {% endif %}
 </p>
 
-<div class="sched-cal"><div class="sched-grid" id="sched-grid"></div></div>
-<div class="sched-panel" id="sched-panel"></div>
+<div class="sched-card sched-cal-card">
+    <div class="sched-cal-head">
+        <i class="bx bx-calendar"></i>
+        <b>{{{$location_name}}}</b>
+        <span class="meta">{{{t('Week @n', ['n' => $week_no])}}} · 07:00–22:00 · {{{t('15-minute steps')}}}{% if($pattern_from): %} · {{{t('weekly pattern since @date', ['date' => $pattern_from])}}}{% endif %}</span>
+    </div>
+    <div class="sched-cal"><div class="sched-grid sched-week" id="sched-grid"></div></div>
+</div>
+<div class="sched-card sched-panel" id="sched-panel"></div>
 
 {% endif %}
+</div>

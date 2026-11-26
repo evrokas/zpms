@@ -176,6 +176,8 @@ function schedule_view($params) {
         'locations' => array_map(fn($code, $name) => ['code' => $code, 'name' => $name], array_keys($names), array_values($names)),
         'monday' => $monday,
         'today' => $today,
+        // Minutes since midnight now, in the site's time zone: the "now" line on today's column.
+        'nowMin' => (int)date('G') * 60 + (int)date('i'),
         'days' => $week,
         'refs' => zpms_sched_resolve_refs($db, $week),
         'dayStart' => 7 * 60,
@@ -190,9 +192,24 @@ function schedule_view($params) {
         ],
     ];
 
+    // Since when this location's weekly pattern applies (shown above the calendar).
+    $pf = $db->prepare('SELECT MAX(valid_from) FROM schedule_templates WHERE location = ? AND valid_to IS NULL');
+    $pf->execute([$loc]);
+    $patternFrom = (string)($pf->fetchColumn() ?: '');
+
+    // The five drag tools: [key, icon, label, what it does, the instruction shown while it is active].
+    $tools = [
+        ['book', 'bx-calendar-plus', t('Make an appointment'), t('Only on green, free cells'), t('Appointment: drag over green, free time (15-minute steps).')],
+        ['available', 'bx-door-open', t('Open'), t('Extra bookable hours for this date only'), t('Open: drag to add bookable hours for this date only.')],
+        ['surgery', 'bx-plus-medical', t('Surgery'), t('Time for an operation · a reason is required'), t('Surgery: drag over the time and write the reason.')],
+        ['hold', 'bx-lock-alt', t('Reserve'), t('With a reason · optionally at every location'), t('Reserve: drag over the time and write the reason.')],
+        ['clear', 'bx-reset', t('Back to the pattern'), t('Removes the changes made for this date'), t('Back to the pattern: drag over changes of this date to remove them.')],
+    ];
+
     $loc_tabs = [];
     foreach ($names as $code => $name) {
-        $loc_tabs[] = ['name' => $name, 'url' => rel_url('/schedule?loc=' . rawurlencode($code) . '&date=' . $monday), 'active' => $code === $loc];
+        $loc_tabs[] = ['name' => $name, 'url' => rel_url('/schedule?loc=' . rawurlencode($code) . '&date=' . $monday), 'active' => $code === $loc,
+            'icon' => $code === ZPMS_SCHED_ONLINE ? 'bx-video' : 'bx-buildings'];
     }
 
     return Renderer::render('schedule.zetem', [
@@ -207,6 +224,9 @@ function schedule_view($params) {
         'cancelled_list_url' => rel_url('/schedule/cancelled?loc=' . rawurlencode($loc)),
         'range_label' => date('d/m/Y', strtotime($monday)) . ' – ' . date('d/m/Y', strtotime($shift($days - 1))),
         'location_name' => $names[$loc],
+        'week_no' => (int)date('W', strtotime($monday)),
+        'pattern_from' => $patternFrom !== '' ? date('d/m/Y', strtotime($patternFrom)) : '',
+        'tools' => $tools,
         'model_json' => json_encode($model, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE),
     ]);
 }

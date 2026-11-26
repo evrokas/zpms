@@ -113,32 +113,100 @@
         return c.block.type === 'avail' || c.block.type === 'hold' || c.block.type === 'surgery';
     }
 
-    function renderGrid() {
-        var h = '<div class="h"></div>';
-        M.days.forEach(function (day) {
-            h += '<div class="h' + (day.date === M.today ? ' today' : '') + '">' + day.weekday + '<small>' + day.short + '</small></div>';
+    var RH = 18;   // px per 15-minute row (schedule.css: .sched-grid .s / .t)
+
+    function rowsTop(r) { return r * RH; }
+    function ov(cls, r0, r1, inner, extra) {
+        return '<div class="ov ' + cls + '" style="top:' + rowsTop(r0) + 'px;height:' + ((r1 - r0 + 1) * RH - 1) + 'px"' + (extra || '') + '>' + inner + '</div>';
+    }
+    function hd(title, icon, time) {
+        return '<div class="hd"><b>' + (icon ? '<i class="bx ' + icon + '"></i>' : '') + escapeHtml(title) + '</b>' + (time ? '<span>' + time + '</span>' : '') + '</div>';
+    }
+    function noteLine(note) { return note ? '<span class="n">' + escapeHtml(note) + '</span>' : ''; }
+
+    // The cards and labels drawn over one day's cells: one per run of cells that share a block.
+    function overlays(d) {
+        var out = [], col = cells[d], r = 0;
+        while (r < ROWS) {
+            var c = col[r];
+            if (!c) { r++; continue; }
+            var r1 = r;
+            while (r1 + 1 < ROWS && col[r1 + 1] && col[r1 + 1].block === c.block) r1++;
+            var b = c.block, time = hm(rowMin(r)) + '–' + hm(rowMin(r1) + STEP);
+            var surgery = b.label === 'surgery';
+            switch (b.type) {
+                case 'resv':
+                    var info = M.refs[b.ref] || {};
+                    var who = info.patient ? txt('schedPatient', { id: info.patient }) : (info.pending ? txt('schedPendingLabel') : txt('schedBooked'));
+                    out.push(ov('card resv' + (surgery ? ' opsurg' : ''), r, r1, hd(who, surgery ? 'bx-plus-medical' : '', time) + noteLine(b.note)));
+                    break;
+                case 'seen':
+                    var si = b.info || {};
+                    var whoSeen = si.patient ? txt('schedPatient', { id: si.patient }) : txt('schedPendingLabel');
+                    out.push(ov('card seen' + (surgery ? ' opsurg' : ''), r, r1, hd(whoSeen, 'bx-folder', time) + noteLine(b.note)));
+                    break;
+                case 'hold':
+                    out.push(ov('card hold', r, r1, hd(txt('schedReserved'), 'bx-lock-alt', time) + noteLine(b.note)));
+                    break;
+                case 'avail':
+                    // Once per stretch of free time: not again under each booking inside it.
+                    var prev = r > 0 ? col[r - 1] : null;
+                    if (!prev || ['resv', 'seen', 'hold', 'avail'].indexOf(prev.block.type) < 0) out.push(ov('lbl avail', r, r1, escapeHtml(txt('schedAvailable'))));
+                    break;
+                case 'surgery':
+                    out.push(ov('lbl surgery', r, r1, hd(txt('schedSurgery') + ' · ' + time, 'bx-plus-medical') + noteLine(b.note)));
+                    break;
+                case 'shadow':
+                    var where = locName[b.label] || b.label;
+                    var what = b.ref === 'surgery' ? txt('schedSurgeryAt', { location: where }) : txt('schedBookingAt', { location: where });
+                    out.push(ov('lbl shadow', r, r1, hd(what, 'bx-car') + '<span class="n">' + time + '</span>'));
+                    break;
+            }
+            r = r1 + 1;
+        }
+        // Where bookings were cancelled (only when "show cancelled" is on), on free time.
+        ((M.cancelled || {})[M.days[d].date] || []).forEach(function (x) {
+            var a = (x.start - M.dayStart) / STEP, z = (x.end - M.dayStart) / STEP - 1;
+            if (a < 0 || z >= ROWS) return;
+            var under = col[a];
+            if (!under || under.block.type === 'avail') out.push(ov('rel', a, z, escapeHtml(txt('schedCancelledShort'))));
         });
-        var frag = [];
+        if (sel && sel.d === d) {
+            out.push(ov('sel t-' + tool, sel.r0, sel.r1, '<span class="n">' + hm(rowMin(sel.r0)) + '–' + hm(rowMin(sel.r1) + STEP) + ' · ' + escapeHtml(txt('schedTool_' + tool)) + '</span>'));
+        }
+        if (M.days[d].date === M.today && M.nowMin >= M.dayStart && M.nowMin < M.dayEnd) {
+            out.push('<div class="now" style="top:' + ((M.nowMin - M.dayStart) / STEP * RH) + 'px"></div>');
+        }
+        return out.join('');
+    }
+
+    function renderGrid() {
+        var h = '<div class="h tc"><i class="bx bx-time-five"></i></div>';
+        M.days.forEach(function (day, d) {
+            h += '<div class="h' + (day.date === M.today ? ' today' : '') + (isPast(d) ? ' past' : '') + '">' + day.weekday + '<small>' + day.short + '</small></div>';
+        });
+        var times = [];
         for (var r = 0; r < ROWS; r++) {
             var m = rowMin(r);
-            frag.push('<div class="t' + (m % 60 === 0 ? ' hr' : '') + '">' + (m % 30 === 0 ? hm(m) : '') + '</div>');
-            for (var d = 0; d < DAYS; d++) {
-                var c = cells[d][r];
+            times.push('<div class="t' + (m % 60 === 0 ? ' hr' : '') + '">' + (m % 30 === 0 ? hm(m) : '') + '</div>');
+        }
+        h += '<div class="tcol">' + times.join('') + '</div>';
+        for (var d = 0; d < DAYS; d++) {
+            var col = [];
+            for (var r2 = 0; r2 < ROWS; r2++) {
+                var m2 = rowMin(r2), c = cells[d][r2];
                 var cls = 's ' + cellClass(c);
-                var label = c ? blockLabel(c) : '';
                 var title = c ? [blockLabel({ block: c.block, idx: 0 }), c.block.note].filter(Boolean).join(' · ') : '';
                 if (isPast(d)) cls += ' past';
-                if (m % 60 === 0) cls += ' hr0';
-                var rel = releasedAt(d, m);
+                if (m2 % 60 === 0) cls += ' hr0';
+                var rel = releasedAt(d, m2);
                 if (rel && (!c || c.block.type === 'avail')) { cls += ' released'; title = (title ? title + ' · ' : '') + txt('schedCancelledHere'); }
-                if (sel && sel.d === d && r >= sel.r0 && r <= sel.r1) {
-                    cls = 's sel kind-' + tool + (m % 60 === 0 ? ' hr0' : '') + (r === sel.r0 ? ' first' : '') + (r === sel.r1 ? ' last' : '');
-                    label = r === sel.r0 ? hm(rowMin(sel.r0)) + '–' + hm(rowMin(sel.r1) + STEP) : '';
-                }
-                frag.push('<div class="' + cls + '" data-d="' + d + '" data-r="' + r + '"' + (title ? ' title="' + title.replace(/"/g, '&quot;') + '"' : '') + '>' + escapeHtml(label) + '</div>');
+                if (sel && sel.d === d && r2 >= sel.r0 && r2 <= sel.r1) cls += ' sel t-' + tool;
+                col.push('<div class="' + cls + '" data-d="' + d + '" data-r="' + r2 + '"' + (title ? ' title="' + escapeHtml(title) + '"' : '') + '></div>');
             }
+            h += '<div class="dcol' + (M.days[d].date === M.today ? ' today' : '') + (isPast(d) ? ' past' : '') + '">' + col.join('') + overlays(d) + '</div>';
         }
-        gridEl.innerHTML = h + frag.join('');
+        gridEl.innerHTML = h;
     }
 
     function escapeHtml(s) {
@@ -210,7 +278,7 @@
         if (!sel) return;
         var seq = ++checkSeq, t = selTimes();
         result = null;
-        renderPanel(false);
+        renderPanel(true);
         post(M.urls.check, { loc: M.location, date: M.days[sel.d].date, start: t.start, end: t.end, mode: tool }).then(function (res) {
             if (seq !== checkSeq) return;
             result = res;
@@ -229,85 +297,146 @@
 
     function addMsg(box, cls, text) { box.appendChild(el('p', 'sched-msg ' + cls, text)); }
 
-    function renderPanel(summaryOnly) {
+    var TOOL_ICON = { book: 'bx-calendar-plus', available: 'bx-door-open', surgery: 'bx-plus-medical', hold: 'bx-lock-alt', clear: 'bx-reset' };
+    function icon(name) { var i = el('i', 'bx ' + name); i.setAttribute('aria-hidden', 'true'); return i; }
+    function section(title) { var s = el('section'); s.appendChild(el('p', 'sp-h', title)); return s; }
+
+    var statusSlot = null;   // the "availability check" section, redrawn as the note is typed
+
+    function renderPanel(checking) {
         panelEl.innerHTML = '';
+        panelEl.className = 'sched-card sched-panel t-' + tool + (sel ? ' has-sel' : '');
+        statusSlot = null;
         if (!sel) {
             panelEl.appendChild(el('p', 'hint', tool === 'book' ? txt('schedHintBook') : txt('schedHintEdit')));
             if (message) { var box0 = el('div', 'sched-msgs'); addMsg(box0, message.cls, message.text); panelEl.appendChild(box0); }
             return;
         }
         var t = selTimes(), len = (sel.r1 - sel.r0 + 1) * STEP;
-        var big = el('div', 'big', M.days[sel.d].weekday + ' ' + M.days[sel.d].short + ' · ' + t.start + '–' + t.end);
-        big.appendChild(el('small', null, txt('schedSummary', { minutes: len, location: locName[M.location] || M.location, kind: txt('schedTool_' + tool) })));
-        panelEl.appendChild(big);
-        if (summaryOnly) return;
-
         var needNote = tool === 'surgery' || tool === 'hold';
+        var grid = el('div', 'sp-grid');
+
+        // 1. what is selected
+        var s1 = section(txt('schedSelected'));
+        var badge = el('span', 'sp-badge'); badge.appendChild(icon(TOOL_ICON[tool])); badge.appendChild(document.createTextNode(txt('schedTool_' + tool)));
+        s1.appendChild(badge);
+        s1.appendChild(el('p', 'sp-when', M.days[sel.d].weekday + ' ' + M.days[sel.d].short + ' · ' + t.start + ' – ' + t.end));
+        s1.appendChild(el('p', 'sp-meta', txt('schedMinutesAt', { minutes: len, location: locName[M.location] || M.location })));
+        var nudges = el('div', 'sp-nudge');
+        nudges.appendChild(button(txt('schedEarlier'), function () { nudge(-1, 0); }));
+        nudges.appendChild(button(txt('schedLater'), function () { nudge(0, 1); }));
+        s1.appendChild(nudges);
+        grid.appendChild(s1);
+
+        // 2. note or reason
+        var s2 = section(txt('schedDetails'));
         if (tool !== 'clear') {
-            var lab = el('label', 'sched-field', needNote ? txt('schedReasonRequired') : txt('schedNoteOptional'));
-            var inp = el('input'); inp.type = 'text'; inp.maxLength = 255; inp.value = note;
-            inp.addEventListener('input', function () { note = inp.value; updateButtons(); });
-            if (tool === 'book') inp.placeholder = txt('schedNotePlaceholder');
-            lab.appendChild(inp); panelEl.appendChild(lab);
+            var field = el('div', 'sp-field');
+            var lab = el('label', null, needNote ? txt('schedReasonRequired') : txt('schedNoteOptional'));
+            var inp = el('input'); inp.type = 'text'; inp.maxLength = 255; inp.value = note; inp.id = 'sched-note';
+            lab.htmlFor = inp.id;
+            if (needNote) inp.className = 'req';
+            inp.placeholder = tool === 'book' ? txt('schedNotePlaceholder') : (needNote ? txt('schedReasonPlaceholder') : '');
+            var cnt = el('div', 'sp-cnt', note.length + ' / 255');
+            inp.addEventListener('input', function () { note = inp.value; cnt.textContent = note.length + ' / 255'; drawStatus(false); updateButtons(); });
+            field.appendChild(lab); field.appendChild(inp); field.appendChild(cnt);
+            s2.appendChild(field);
+        } else {
+            s2.appendChild(el('p', 'sp-meta', txt('schedNoNoteClear')));
         }
         if (tool === 'hold') {
             var lab2 = el('label', 'sched-check'), cb = el('input'); cb.type = 'checkbox'; cb.checked = allLocations;
             cb.addEventListener('change', function () { allLocations = cb.checked; });
             lab2.appendChild(cb); lab2.appendChild(document.createTextNode(' ' + txt('schedAllLocations')));
-            panelEl.appendChild(lab2);
+            s2.appendChild(lab2);
         }
+        grid.appendChild(s2);
 
-        var box = el('div', 'sched-msgs');
-        var hard = 0, shadow = 0;
-        if (message) addMsg(box, message.cls, message.text);
-        if (result && result.ok) {
-            result.problems.forEach(function (p) {
-                if (p.level === 'hard') hard++;
-                if (p.level === 'shadow') shadow++;
-                addMsg(box, p.level === 'warn' ? 'warn' : 'bad', problemText(p));
-            });
-            if (!hard && !shadow && !result.problems.length && tool === 'book') addMsg(box, 'ok', txt('schedNoGaps'));
-        } else if (result) {
-            addMsg(box, 'bad', txt('schedFailed'));
-        }
-        panelEl.appendChild(box);
+        // 3. what the server said
+        statusSlot = section(txt('schedCheckHead'));
+        grid.appendChild(statusSlot);
+        panelEl.appendChild(grid);
+        drawStatus(checking);
 
-        if (shadow && !hard) {
-            if (result.can_override) {
-                var lab3 = el('label', 'sched-check'), cb3 = el('input'); cb3.type = 'checkbox'; cb3.checked = useOverride;
-                cb3.addEventListener('change', function () { useOverride = cb3.checked; updateButtons(); });
-                lab3.appendChild(cb3); lab3.appendChild(document.createTextNode(' ' + txt('schedOverride')));
-                panelEl.appendChild(lab3);
-            } else {
-                addMsg(box, 'bad', txt('schedOnlyDoctor'));
-            }
-        }
-        if (result && result.suggestions && result.suggestions.length) {
-            panelEl.appendChild(el('p', 'hint', txt('schedSuggestions')));
-            var sg = el('div', 'sched-suggest');
-            result.suggestions.forEach(function (s) {
-                var b = el('button', null, '★ ' + s.start + '–' + s.end + ' · ' + txt('schedSugg_' + s.reason));
-                b.type = 'button';
-                b.addEventListener('click', function () {
-                    sel = { d: sel.d, r0: (toMin(s.start) - M.dayStart) / STEP, r1: (toMin(s.end) - M.dayStart) / STEP - 1 };
-                    renderGrid(); runCheck();
-                });
-                sg.appendChild(b);
-            });
-            panelEl.appendChild(sg);
-        }
-
-        var acts = el('div', 'sched-acts');
-        acts.appendChild(button(txt('schedEarlier'), function () { nudge(-1, 0); }));
-        acts.appendChild(button(txt('schedLater'), function () { nudge(0, 1); }));
-        acts.appendChild(el('span', 'sched-grow'));
+        var acts = el('div', 'sp-acts');
+        acts.appendChild(el('span', 'tip', txt('schedHandlesTip')));
         acts.appendChild(button(txt('cancel'), function () { sel = null; result = null; message = null; renderGrid(); renderPanel(false); }));
         var go = button(tool === 'book' ? txt('schedBook', t) : txt('schedSave', t), save, 'pri');
+        go.insertBefore(icon(tool === 'book' ? 'bx-calendar-plus' : 'bx-save'), go.firstChild);
         go.id = 'sched-go';
         acts.appendChild(go);
         panelEl.appendChild(acts);
-        panelEl._state = { needNote: needNote, hard: hard, shadow: shadow };
         updateButtons();
+    }
+
+    function status(cls, ic, title, lines) {
+        var box = el('div', 'sp-status ' + cls);
+        box.appendChild(icon(ic));
+        var body = el('div');
+        body.appendChild(el('b', null, title));
+        (lines || []).forEach(function (l) { body.appendChild(el('p', null, l)); });
+        box.appendChild(body);
+        return { box: box, body: body };
+    }
+
+    // The availability-check section: checking, failed, not allowed, a warning, a missing reason, or passed.
+    function drawStatus(checking) {
+        if (!statusSlot) return;
+        while (statusSlot.children.length > 1) statusSlot.removeChild(statusSlot.lastChild);
+        var needNote = tool === 'surgery' || tool === 'hold';
+        var hard = 0, shadow = 0, warn = [], bad = [];
+        if (message) statusSlot.appendChild(status('bad', 'bx-error-circle', message.text).box);
+        if (checking || !result) {
+            statusSlot.appendChild(status('wait', 'bx-loader-alt', txt('schedChecking')).box);
+        } else if (!result.ok) {
+            statusSlot.appendChild(status('bad', 'bx-error-circle', txt('schedFailed')).box);
+        } else {
+            result.problems.forEach(function (p) {
+                if (p.level === 'hard') hard++;
+                if (p.level === 'shadow') shadow++;
+                (p.level === 'warn' ? warn : bad).push(problemText(p));
+            });
+            if (hard || shadow) {
+                var st = status('bad', 'bx-block', txt('schedStatusBad'), bad.concat(warn));
+                statusSlot.appendChild(st.box);
+                if (shadow && !hard) {
+                    var ovr = el('div', 'sp-override');
+                    var lk = el('span', 'lk'); lk.appendChild(icon('bx-shield-quarter')); lk.appendChild(document.createTextNode(txt('schedDoctorOnly')));
+                    ovr.appendChild(lk);
+                    if (result.can_override) {
+                        var lab3 = el('label'), cb3 = el('input'); cb3.type = 'checkbox'; cb3.checked = useOverride;
+                        cb3.addEventListener('change', function () { useOverride = cb3.checked; updateButtons(); });
+                        lab3.appendChild(cb3); lab3.appendChild(document.createTextNode(txt('schedOverride')));
+                        ovr.appendChild(lab3);
+                    } else {
+                        ovr.appendChild(el('span', null, txt('schedOnlyDoctor')));
+                    }
+                    statusSlot.appendChild(ovr);
+                }
+            } else if (needNote && note.trim() === '') {
+                statusSlot.appendChild(status('wait', 'bx-edit', txt('schedReasonMissing'), [txt('schedReasonMissingText')]).box);
+            } else if (warn.length) {
+                var sw = status('warn', 'bx-error', txt('schedStatusWarn'), warn);
+                if (result.suggestions && result.suggestions.length) {
+                    sw.body.appendChild(el('p', null, txt('schedSuggestions')));
+                    var sg = el('div', 'sched-suggest');
+                    result.suggestions.forEach(function (s) {
+                        var b = el('button', null, '★ ' + s.start + '–' + s.end + ' · ' + txt('schedSugg_' + s.reason));
+                        b.type = 'button';
+                        b.addEventListener('click', function () {
+                            sel = { d: sel.d, r0: (toMin(s.start) - M.dayStart) / STEP, r1: (toMin(s.end) - M.dayStart) / STEP - 1 };
+                            renderGrid(); runCheck();
+                        });
+                        sg.appendChild(b);
+                    });
+                    sw.body.appendChild(sg);
+                }
+                statusSlot.appendChild(sw.box);
+            } else {
+                statusSlot.appendChild(status('ok', 'bx-check-circle', txt('schedStatusOk'), [tool === 'book' ? txt('schedNoGaps') : txt('schedNothingInWay')]).box);
+            }
+        }
+        panelEl._state = { needNote: needNote, hard: hard, shadow: shadow };
     }
 
     function toMin(s) { var p = s.split(':'); return +p[0] * 60 + +p[1]; }
@@ -371,7 +500,9 @@
     toolButtons.forEach(function (b) {
         b.addEventListener('click', function () {
             tool = b.dataset.tool;
-            toolButtons.forEach(function (x) { x.classList.toggle('on', x === b); });
+            toolButtons.forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+            var instr = document.getElementById('sched-instr');
+            if (instr) { instr.className = 'sched-instr t-' + tool; instr.lastElementChild.textContent = b.dataset.instr || ''; }
             sel = null; result = null; message = null; note = ''; useOverride = false;
             renderGrid(); renderPanel(false);
         });
@@ -380,6 +511,19 @@
     document.querySelectorAll('.sched-dialog [data-close]').forEach(function (b) {
         b.addEventListener('click', function () { b.closest('dialog').close(); });
     });
+
+    var tabsEl = document.getElementById('sched-tabs'), moreEl = document.getElementById('sched-tabs-more');
+    if (tabsEl && moreEl) {
+        var syncMore = function () { moreEl.hidden = tabsEl.scrollWidth <= tabsEl.clientWidth + 1; };
+        moreEl.addEventListener('click', function () {
+            var atEnd = tabsEl.scrollLeft + tabsEl.clientWidth >= tabsEl.scrollWidth - 2;
+            tabsEl.scrollBy({ left: atEnd ? -tabsEl.scrollWidth : tabsEl.clientWidth * 0.7, behavior: 'smooth' });
+        });
+        window.addEventListener('resize', syncMore);
+        var on = tabsEl.querySelector('a.on');
+        if (on && on.offsetLeft + on.offsetWidth > tabsEl.clientWidth) tabsEl.scrollLeft = on.offsetLeft - 8;
+        syncMore();
+    }
 
     buildCells();
     renderGrid();
